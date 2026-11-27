@@ -1,0 +1,63 @@
+{
+  "name": "mcp-scope",
+  "version": "0.1.0",
+  "description": "Zero-dependency MCP server auditor, context token profiler, schema linter, and tool-poisoning security scanner.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude",
+    "anthropic",
+    "llm",
+    "ai-agents",
+    "token-profiler",
+    "security",
+    "linter",
+    "tool-poisoning",
+    "sarif",
+    "cli"
+  ],
+  "homepage": "https://github.com/TopiTAP/mcp-scope#readme",
+  "bugs": {
+    "url": "https://github.com/TopiTAP/mcp-scope/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TopiTAP/mcp-scope.git"
+  },
+  "license": "MIT",
+  "author": "Hamza Qasim <https://github.com/TopiTAP>",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "mcp-scope": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\"",
+    "build": "npm run clean && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && npm run test:ts",
+    "test:ts": "tsc -p tsconfig.test.json && node --test dist-test/test",
+    "prepublishOnly": "npm run build && npm run test:ts"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}

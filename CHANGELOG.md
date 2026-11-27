@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to `mcp-scope` will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-11-27
+
+### Added
+- **MCP Stdio Client (`inspect`):** Spec-compliant JSON-RPC 2.0 handshake (`initialize`, `notifications/initialized`, `tools/list`, `resources/list`, `prompts/list`) supporting both NDJSON and `Content-Length` framing.
+- **Context Token Profiler:** Per-tool, per-resource, per-prompt, and total context token estimation with bloat warnings and configurable `--max-tokens` CI budget gating.
+- **Schema & Spec Linter:** Validates tool naming conventions, descriptions, JSON Schema types/properties/required fields, nesting depth, and MCP safety annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`).
+- **Tool-Poisoning & Security Scanner:** Detects hidden/zero-width/bidi/tag Unicode characters, prompt-injection override phrases, sensitive credential path references, cross-tool shadowing cues, and exfiltration directives.
+- **MCP Client Config Auditor (`audit-config`):** Audits `claude_desktop_config.json`, `.mcp.json`, Cursor, and VS Code MCP config files for hardcoded secrets, unpinned `npx` commands, risky shell wrappers, and optional live token profiling across all configured servers.
+- **Offline Manifest Scanner (`scan`):** Audits exported MCP `tools/list` JSON manifests in CI without spawning live servers.
+- **Multi-format Reporters:** Colorized terminal tables, JSON, GitHub-flavored Markdown (PR-ready), and SARIF 2.1.0 (GitHub Code Scanning compatible).
+- **Zero Runtime Dependencies:** Built purely on Node.js standard library APIs.
