@@ -1,0 +1,342 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import {
+  TOOL_VERSION,
+  analyzeSnapshot,
+  calculateHealthScore,
+  countSeverities,
+  evaluatePassStatus,
+  sortFindings,
+} from '../analyzer/index.js';
+import { inspectStdioServer } from '../client/stdio-client.js';
+import type {
+  AuditOptions,
+  ConfigAuditReport,
+  ConfigServerAuditSummary,
+  Finding,
+  McpConfigServerEntry,
+  RuleDefinition,
+} from '../types.js';
+
+export const CONFIG_RULES: RuleDefinition[] = [
+  {
+    id: 'CFG-001',
+    category: 'config',
+    severity: 'critical',
+    title: 'Hardcoded secret or API key in MCP config',
+    description: 'MCP config env blocks should use environment variable references instead of plaintext secrets.',
+  },
+  {
+    id: 'CFG-002',
+    category: 'config',
+    severity: 'medium',
+    title: 'Unpinned npx package in MCP server config',
+    description: 'Running npx without an explicit version pin risks unexpected supply-chain or schema changes.',
+  },
+  {
+    id: 'CFG-003',
+    category: 'config',
+    severity: 'high',
+    title: 'Shell wrapper used to launch MCP server',
+    description: 'Invoking sh/bash/cmd/powershell wrappers in MCP configs widens command-injection attack surface.',
+  },
+  {
+    id: 'CFG-004',
+    category: 'config',
+    severity: 'medium',
+    title: 'Malformed MCP server configuration entry',
+    description: 'Server entry must specify either a stdio "command" or remote "url".',
+  },
+  {
+    id: 'CFG-005',
+    category: 'config',
+    severity: 'medium',
+    title: 'Insecure unencrypted HTTP remote MCP server',
+    description: 'Non-localhost remote MCP endpoints should use https:// to protect tool calls and credentials in transit.',
+  },
+];
+
+const KNOWN_SECRET_PREFIXES = [
+  /^sk-ant-[a-zA-Z0-9_-]{16,}/,
+  /^sk-[a-zA-Z0-9_-]{20,}/,
+  /^ghp_[a-zA-Z0-9]{20,}/,
+  /^github_pat_[a-zA-Z0-9_]{20,}/,
+  /^AIza[0-9A-Za-z_-]{25,}/,
+  /^AKIA[0-9A-Z]{16}/,
+  /^xox[baprs]-[0-9a-zA-Z-]{12,}/,
+  /^Bearer\s+[A-Za-z0-9._-]{20,}/i,
+];
+
+const SENSITIVE_ENV_KEY = /(api[_-]?key|token|secret|password|passwd|private[_-]?key|credential|auth)/i;
+const ENV_PLACEHOLDER = /^\$\{?[A-Z0-9_]+\}?$|^<[^>]+>$|^YOUR_|^REPLACE_|^CHANGE_ME|^xxx+$/i;
+const SHELL_WRAPPERS = new Set(['sh', 'bash', 'zsh', 'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh']);
+
+function isHardcodedSecret(envKey: string, envValue: string): boolean {
+  const trimmed = envValue.trim();
+  if (!trimmed || ENV_PLACEHOLDER.test(trimmed)) return false;
+
+  for (const regex of KNOWN_SECRET_PREFIXES) {
+    if (regex.test(trimmed)) return true;
+  }
+
+  if (SENSITIVE_ENV_KEY.test(envKey) && trimmed.length >= 16 && !/\s/.test(trimmed)) {
+    return true;
+  }
+
+  return false;
+}
+
+function isUnpinnedNpxPackage(command: string, args: string[]): string | null {
+  const base = command.replace(/^.*[/\\]/, '').toLowerCase();
+  if (base !== 'npx' && base !== 'npx.cmd') return null;
+
+  const pkgArg = args.find((arg) => !arg.startsWith('-'));
+  if (!pkgArg) return null;
+
+  // Scoped package: @scope/pkg@1.2.3 vs @scope/pkg or @scope/pkg@latest
+  if (pkgArg.startsWith('@')) {
+    const slashIdx = pkgArg.indexOf('/');
+    if (slashIdx === -1) return null;
+    const afterSlash = pkgArg.slice(slashIdx + 1);
+    if (!afterSlash.includes('@') || /@(latest|next|canary)$/i.test(afterSlash)) {
+      return pkgArg;
+    }
+    return null;
+  }
+
+  // Unscoped package: pkg@1.2.3 vs pkg or pkg@latest
+  if (!pkgArg.includes('@') || /@(latest|next|canary)$/i.test(pkgArg)) {
+    return pkgArg;
+  }
+  return null;
+}
+
+function isLocalhostUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === '::1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function discoverMcpConfigPaths(cwd = process.cwd()): string[] {
+  const home = homedir();
+  const candidates = [
+    join(cwd, '.mcp.json'),
+    join(cwd, '.vscode', 'mcp.json'),
+    join(cwd, '.cursor', 'mcp.json'),
+    join(home, '.cursor', 'mcp.json'),
+    join(home, '.claude.json'),
+  ];
+
+  if (process.platform === 'win32' && process.env.APPDATA) {
+    candidates.push(join(process.env.APPDATA, 'Claude', 'claude_desktop_config.json'));
+  } else if (process.platform === 'darwin') {
+    candidates.push(
+      join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'),
+    );
+  } else {
+    candidates.push(join(home, '.config', 'Claude', 'claude_desktop_config.json'));
+  }
+
+  return candidates.filter((p) => existsSync(p));
+}
+
+export interface AuditConfigOptions extends AuditOptions {
+  live?: boolean;
+  timeoutMs?: number;
+}
+
+export async function auditConfigFile(
+  configPath: string,
+  options: AuditConfigOptions = {},
+): Promise<ConfigAuditReport> {
+  const absolutePath = resolve(configPath);
+  const rawContent = readFileSync(absolutePath, 'utf8');
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(rawContent) as Record<string, unknown>;
+  } catch (err) {
+    throw new Error(
+      `Invalid JSON in MCP config file "${absolutePath}": ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  // Support both Claude/Cursor ("mcpServers") and VS Code ("servers") schemas
+  const rawServers =
+    (parsed.mcpServers as Record<string, McpConfigServerEntry> | undefined) ??
+    (parsed.servers as Record<string, McpConfigServerEntry> | undefined) ??
+    {};
+
+  const findings: Finding[] = [];
+  const servers: ConfigServerAuditSummary[] = [];
+  let totalLiveTokens = 0;
+
+  for (const [serverName, entry] of Object.entries(rawServers)) {
+    if (!entry || typeof entry !== 'object') {
+      findings.push({
+        ruleId: 'CFG-004',
+        category: 'config',
+        severity: 'medium',
+        target: `server:${serverName}`,
+        message: `Server "${serverName}" has a non-object configuration entry.`,
+        suggestion: 'Configure a valid object with either "command" (stdio) or "url" (HTTP/SSE).',
+      });
+      continue;
+    }
+
+    const disabled = Boolean(entry.disabled);
+    const hasCommand = typeof entry.command === 'string' && entry.command.trim().length > 0;
+    const hasUrl = typeof entry.url === 'string' && entry.url.trim().length > 0;
+    const transport: ConfigServerAuditSummary['transport'] = hasCommand
+      ? 'stdio'
+      : hasUrl
+        ? 'http'
+        : 'unknown';
+
+    if (transport === 'unknown') {
+      findings.push({
+        ruleId: 'CFG-004',
+        category: 'config',
+        severity: 'medium',
+        target: `server:${serverName}`,
+        message: `Server "${serverName}" defines neither "command" nor "url".`,
+        suggestion: 'Add a stdio "command" or remote "url" to this MCP server entry.',
+      });
+    }
+
+    // CFG-001: Hardcoded secrets in env
+    if (entry.env && typeof entry.env === 'object') {
+      for (const [envKey, envValue] of Object.entries(entry.env)) {
+        if (typeof envValue === 'string' && isHardcodedSecret(envKey, envValue)) {
+          findings.push({
+            ruleId: 'CFG-001',
+            category: 'config',
+            severity: 'critical',
+            target: `server:${serverName}.env.${envKey}`,
+            message: `Hardcoded secret detected in env.${envKey} for server "${serverName}".`,
+            suggestion: `Store "${envKey}" in your OS environment or secret manager and reference "\${${envKey}}" instead.`,
+          });
+        }
+      }
+    }
+
+    if (hasCommand && entry.command) {
+      const args = Array.isArray(entry.args) ? entry.args.map(String) : [];
+
+      // CFG-002: Unpinned npx package
+      const unpinned = isUnpinnedNpxPackage(entry.command, args);
+      if (unpinned) {
+        findings.push({
+          ruleId: 'CFG-002',
+          category: 'config',
+          severity: 'medium',
+          target: `server:${serverName}`,
+          message: `Unpinned npx package "${unpinned}" in server "${serverName}".`,
+          suggestion: `Pin an explicit semver version (e.g., "${unpinned.replace(/@(latest|next|canary)$/i, '')}@1.0.0") to prevent unexpected tool changes.`,
+        });
+      }
+
+      // CFG-003: Shell wrappers
+      const baseCmd = entry.command.replace(/^.*[/\\]/, '').toLowerCase();
+      if (SHELL_WRAPPERS.has(baseCmd)) {
+        findings.push({
+          ruleId: 'CFG-003',
+          category: 'config',
+          severity: 'high',
+          target: `server:${serverName}`,
+          message: `Server "${serverName}" launches via shell wrapper "${entry.command}".`,
+          suggestion: 'Invoke the executable directly (e.g., "node", "python", or the binary path) without a shell wrapper.',
+        });
+      }
+    }
+
+    // CFG-005: Plaintext HTTP URL
+    if (hasUrl && entry.url && /^http:\/\//i.test(entry.url) && !isLocalhostUrl(entry.url)) {
+      findings.push({
+        ruleId: 'CFG-005',
+        category: 'config',
+        severity: 'medium',
+        target: `server:${serverName}`,
+        message: `Remote server "${serverName}" uses unencrypted HTTP (${entry.url}).`,
+        suggestion: 'Use https:// for non-localhost remote MCP endpoints.',
+      });
+    }
+
+    const summary: ConfigServerAuditSummary = {
+      name: serverName,
+      transport,
+      command: entry.command,
+      url: entry.url,
+      disabled,
+    };
+
+    // Optional live stdio probing for each enabled stdio server
+    if (options.live && !disabled && transport === 'stdio' && entry.command) {
+      try {
+        const snapshot = await inspectStdioServer({
+          command: entry.command,
+          args: Array.isArray(entry.args) ? entry.args.map(String) : [],
+          env: entry.env,
+          timeoutMs: options.timeoutMs,
+        });
+        const report = analyzeSnapshot(snapshot, options);
+        summary.liveReport = report;
+        totalLiveTokens += report.tokens.totalTokens;
+
+        for (const f of report.findings) {
+          findings.push({
+            ...f,
+            target: `${serverName} -> ${f.target}`,
+          });
+        }
+      } catch (err) {
+        summary.liveError = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    servers.push(summary);
+  }
+
+  const budgetExceeded =
+    options.live === true &&
+    options.maxTokens !== undefined &&
+    totalLiveTokens > options.maxTokens;
+
+  if (budgetExceeded && options.maxTokens !== undefined) {
+    findings.push({
+      ruleId: 'TOK-001',
+      category: 'tokens',
+      severity: 'high',
+      target: 'config',
+      message: `Combined context footprint across all MCP servers (~${totalLiveTokens} tokens) exceeds budget of ${options.maxTokens} tokens.`,
+      suggestion: 'Disable unused MCP servers or trim high-token tool definitions.',
+      details: { totalLiveTokens, maxTokens: options.maxTokens },
+    });
+  }
+
+  const sorted = sortFindings(findings);
+  const severityCounts = countSeverities(sorted);
+  const { score, grade } = calculateHealthScore(severityCounts);
+  const { passed, failureReasons } = evaluatePassStatus(sorted, options, budgetExceeded);
+
+  return {
+    toolVersion: TOOL_VERSION,
+    timestamp: new Date().toISOString(),
+    configPath: absolutePath,
+    servers,
+    totalLiveTokens,
+    findings: sorted,
+    severityCounts,
+    score,
+    grade,
+    passed,
+    failureReasons,
+  };
+}
