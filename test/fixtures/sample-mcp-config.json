@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "healthy-notes": {
+      "command": "node",
+      "args": ["./test/fixtures/healthy-mcp-server.mjs"],
+      "env": {
+        "API_TOKEN": "${NOTES_API_TOKEN}"
+      }
+    },
+    "unpinned-npx": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-memory"],
+      "env": {
+        "ANTHROPIC_API_KEY": "sk-ant-api03-1234567890abcdefghijklmnop"
+      }
+    },
+    "shell-wrapped": {
+      "command": "bash",
+      "args": ["-c", "node ./server.js"]
+    },
+    "insecure-remote": {
+      "url": "http://mcp.example.com/sse"
+    }
+  }
+}

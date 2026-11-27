@@ -1,0 +1,25 @@
+{
+  "serverInfo": {
+    "name": "offline-manifest-server",
+    "version": "1.2.3"
+  },
+  "tools": [
+    {
+      "name": "get_weather",
+      "description": "Returns the current weather forecast for a given city.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "city": {
+            "type": "string",
+            "description": "City name, e.g. 'San Francisco'."
+          }
+        },
+        "required": ["city"]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    }
+  ]
+}
