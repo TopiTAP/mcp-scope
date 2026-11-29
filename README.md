@@ -28,22 +28,22 @@ When you connect 4–6 MCP servers to Claude Code, Claude Desktop, or Cursor, th
 
 ```bash
 # 1. Inspect any live stdio MCP server
-npx mcp-scope inspect -- node ./dist/server.js
+npx @ha282504/mcp-scope inspect -- node ./dist/server.js
 
 # 2. Enforce a token budget and fail CI on high/critical findings
-npx mcp-scope inspect --max-tokens 3000 --fail-on high -- npx -y @modelcontextprotocol/server-memory
+npx @ha282504/mcp-scope inspect --max-tokens 3000 --fail-on high -- npx -y @modelcontextprotocol/server-memory
 
 # 3. Audit your local MCP config (Claude Desktop, .mcp.json, Cursor, VS Code)
-npx mcp-scope audit-config ./claude_desktop_config.json --live
+npx @ha282504/mcp-scope audit-config ./claude_desktop_config.json --live
 
 # 4. Offline scan of an exported tools/list JSON manifest (fast CI)
-npx mcp-scope scan ./tools-manifest.json --format sarif -o mcp-scope.sarif
+npx @ha282504/mcp-scope scan ./tools-manifest.json --format sarif -o mcp-scope.sarif
 ```
 
 Or install globally / as a dev dependency:
 
 ```bash
-npm install -D mcp-scope
+npm install -D @ha282504/mcp-scope
 ```
 
 ---
