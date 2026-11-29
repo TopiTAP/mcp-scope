@@ -36,7 +36,7 @@
     }
   },
   "bin": {
-    "mcp-scope": "./dist/cli.js"
+    "mcp-scope": "dist/cli.js"
   },
   "files": [
     "dist",
