@@ -47,7 +47,14 @@ export {
   discoverMcpConfigPaths,
   type AuditConfigOptions,
 } from './config/config-auditor.js';
-export { formatAuditReport, formatConfigReport, formatRulesList } from './reporters/index.js';
+export { formatAuditReport, formatConfigReport, formatDiffReport, formatRulesList } from './reporters/index.js';
+export {
+  diffSnapshots,
+  loadManifestSnapshot,
+  type DiffOptions,
+  type SnapshotDiffReport,
+  type ToolDiffEntry,
+} from './diff.js';
 
 export const ALL_RULES: RuleDefinition[] = [...CORE_RULES, ...CONFIG_RULES];
 

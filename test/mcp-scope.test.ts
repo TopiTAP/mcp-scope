@@ -6,16 +6,19 @@ import { fileURLToPath } from 'node:url';
 import {
   ALL_RULES,
   auditConfigFile,
+  diffSnapshots,
   estimateMonthlyContextCostUsd,
   estimateTokens,
   estimateToolTokens,
   formatAuditReport,
   formatConfigReport,
+  formatDiffReport,
   inspectAndAuditStdio,
   lintToolSchemas,
   profileTokens,
   scanManifestFile,
   scanSecurity,
+  type McpInspectionSnapshot,
   type McpTool,
 } from '../src/index.js';
 
@@ -303,5 +306,76 @@ describe('reporters & CLI end-to-end', () => {
       exitCode = (err as { status?: number }).status ?? 0;
     }
     assert.equal(exitCode, 1);
+  });
+});
+
+describe('snapshot diff engine', () => {
+  it('detects added/removed tools, token deltas, breaking schema changes, and gating flags', () => {
+    const before: McpInspectionSnapshot = {
+      source: 'before.json',
+      transport: 'manifest',
+      durationMs: 1,
+      tools: [
+        {
+          name: 'get_user',
+          description: 'Fetch a user by ID.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'User ID' },
+              legacyFlag: { type: 'boolean', description: 'Legacy option' },
+            },
+            required: ['id'],
+          },
+          annotations: { readOnlyHint: true },
+        },
+        {
+          name: 'old_tool',
+          description: 'Deprecated tool.',
+          inputSchema: { type: 'object', properties: {} },
+        },
+      ],
+      resources: [],
+      prompts: [],
+    };
+
+    const after: McpInspectionSnapshot = {
+      source: 'after.json',
+      transport: 'manifest',
+      durationMs: 1,
+      tools: [
+        {
+          name: 'get_user',
+          description: 'Fetch a user by ID with extra fields and longer explanation.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              id: { type: 'integer', description: 'Numeric user ID' },
+              orgId: { type: 'string', description: 'Organization ID' },
+            },
+            required: ['id', 'orgId'],
+          },
+          annotations: { readOnlyHint: true },
+        },
+        {
+          name: 'create_user',
+          description: 'Create a new user.',
+          inputSchema: { type: 'object', properties: {} },
+        },
+      ],
+      resources: [],
+      prompts: [],
+    };
+
+    const diff = diffSnapshots(before, after, { failOnBreaking: true });
+    assert.equal(diff.addedTools.length, 1);
+    assert.equal(diff.addedTools[0]?.name, 'create_user');
+    assert.equal(diff.removedTools.length, 1);
+    assert.equal(diff.removedTools[0]?.name, 'old_tool');
+    assert.ok(diff.breakingChangesCount >= 3);
+    assert.equal(diff.passed, false);
+
+    const md = formatDiffReport(diff, 'markdown');
+    assert.ok(md.includes('## mcp-scope Diff Report'));
   });
 });

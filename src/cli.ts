@@ -5,11 +5,14 @@ import {
   ALL_RULES,
   TOOL_VERSION,
   auditConfigFile,
+  diffSnapshots,
   discoverMcpConfigPaths,
   formatAuditReport,
   formatConfigReport,
+  formatDiffReport,
   formatRulesList,
   inspectAndAuditStdio,
+  loadManifestSnapshot,
   scanManifestFile,
   type AuditOptions,
   type OutputFormat,
@@ -25,12 +28,14 @@ function printHelp(): void {
 USAGE:
   mcp-scope inspect [options] -- <command> [args...]
   mcp-scope scan <manifest.json> [options]
+  mcp-scope diff <before.json> <after.json> [options]
   mcp-scope audit-config [config-path] [options]
   mcp-scope rules [--format terminal|json|markdown]
 
 COMMANDS:
   inspect        Spawn an MCP server over stdio, profile context tokens, lint schemas & scan for tool poisoning
   scan           Audit an offline MCP tools/list JSON manifest (no live server required)
+  diff           Compare two MCP manifests for token delta, breaking schema changes & new findings
   audit-config   Audit claude_desktop_config.json, .mcp.json, Cursor or VS Code MCP configs
   rules          List all built-in security, schema, token, and config rules
 
@@ -62,7 +67,10 @@ interface ParsedCliArgs {
   output?: string;
   maxTokens?: number;
   maxToolTokens?: number;
+  maxTokenIncrease?: number;
   failOn?: Severity;
+  failOnBreaking: boolean;
+  failOnNewHigh: boolean;
   timeoutMs?: number;
   live: boolean;
   useColor: boolean;
@@ -87,6 +95,8 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
     passthrough,
     format: 'terminal',
     live: false,
+    failOnBreaking: false,
+    failOnNewHigh: false,
     useColor: !process.env.NO_COLOR && Boolean(process.stdout.isTTY),
     help: false,
     version: false,
@@ -118,6 +128,12 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
       parsed.maxTokens = parseNumberFlag('--max-tokens', mainArgs[++i]);
     } else if (arg === '--max-tool-tokens') {
       parsed.maxToolTokens = parseNumberFlag('--max-tool-tokens', mainArgs[++i]);
+    } else if (arg === '--max-token-increase') {
+      parsed.maxTokenIncrease = parseNumberFlag('--max-token-increase', mainArgs[++i]);
+    } else if (arg === '--fail-on-breaking') {
+      parsed.failOnBreaking = true;
+    } else if (arg === '--fail-on-new-high') {
+      parsed.failOnNewHigh = true;
     } else if (arg === '--timeout') {
       parsed.timeoutMs = parseNumberFlag('--timeout', mainArgs[++i]);
     } else if (arg === '--fail-on') {
@@ -209,6 +225,23 @@ async function main(): Promise<void> {
       const report = scanManifestFile(manifestPath, auditOptions);
       emitOutput(formatAuditReport(report, args.format, args.useColor), args.output);
       if (!report.passed) process.exitCode = 1;
+      return;
+    }
+
+    if (args.command === 'diff') {
+      const [beforePath, afterPath] = args.positionals;
+      if (!beforePath || !afterPath) {
+        throw new Error('Missing manifest paths. Usage: mcp-scope diff <before.json> <after.json>');
+      }
+      const beforeSnap = loadManifestSnapshot(beforePath);
+      const afterSnap = loadManifestSnapshot(afterPath);
+      const diffReport = diffSnapshots(beforeSnap, afterSnap, {
+        maxTokenIncrease: args.maxTokenIncrease,
+        failOnBreaking: args.failOnBreaking,
+        failOnNewHigh: args.failOnNewHigh,
+      });
+      emitOutput(formatDiffReport(diffReport, args.format, args.useColor), args.output);
+      if (!diffReport.passed) process.exitCode = 1;
       return;
     }
 

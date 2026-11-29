@@ -1,3 +1,4 @@
+import type { SnapshotDiffReport } from '../diff.js';
 import { estimateMonthlyContextCostUsd } from '../tokens.js';
 import type {
   AuditReport,
@@ -226,6 +227,76 @@ export function formatTerminalRules(rules: RuleDefinition[], useColor = true): s
       `  ${paint(r.id.padEnd(10), ANSI.bold, useColor)} ${severityBadge(r.severity, useColor)} ${r.title}`,
     );
     lines.push(`             ${paint(r.description, ANSI.dim, useColor)}`);
+  }
+  lines.push('');
+  return lines.join('\n');
+}
+
+export function formatTerminalDiffReport(report: SnapshotDiffReport, useColor = true): string {
+  const lines: string[] = [];
+  const sign = report.tokenDelta > 0 ? '+' : '';
+  const deltaColor =
+    report.tokenDelta > 0 ? ANSI.yellow : report.tokenDelta < 0 ? ANSI.green : ANSI.dim;
+
+  lines.push('');
+  lines.push(
+    `${paint('mcp-scope', `${ANSI.bold}${ANSI.cyan}`, useColor)} ${paint(`v${report.toolVersion}`, ANSI.dim, useColor)}  ${paint('|', ANSI.dim, useColor)}  Snapshot Diff`,
+  );
+  lines.push(paint('-'.repeat(72), ANSI.dim, useColor));
+  lines.push(`  Before : ${report.beforeSource} (~${report.beforeTokens} tokens)`);
+  lines.push(`  After  : ${report.afterSource} (~${report.afterTokens} tokens)`);
+  lines.push(
+    `  Delta  : ${paint(`${sign}${report.tokenDelta} tokens (${sign}${report.tokenDeltaPercent}%)`, `${ANSI.bold}${deltaColor}`, useColor)}`,
+  );
+  lines.push(
+    `  Summary: +${report.addedTools.length} added, -${report.removedTools.length} removed, ${report.modifiedTools.length} modified, ${report.breakingChangesCount} breaking change(s)`,
+  );
+  lines.push(
+    `  Issues : ${report.newFindingsCount} new finding(s), ${report.resolvedFindingsCount} resolved`,
+  );
+
+  if (report.addedTools.length > 0) {
+    lines.push('');
+    lines.push(paint('Added Tools', `${ANSI.bold}${ANSI.green}`, useColor));
+    for (const t of report.addedTools) {
+      lines.push(`  + ${t.name} (+${t.tokens} tok)`);
+    }
+  }
+
+  if (report.removedTools.length > 0) {
+    lines.push('');
+    lines.push(paint('Removed Tools (Breaking)', `${ANSI.bold}${ANSI.red}`, useColor));
+    for (const t of report.removedTools) {
+      lines.push(`  - ${t.name} (-${t.tokens} tok)`);
+    }
+  }
+
+  if (report.modifiedTools.length > 0) {
+    lines.push('');
+    lines.push(paint('Modified Tools', `${ANSI.bold}${ANSI.white}`, useColor));
+    for (const m of report.modifiedTools) {
+      const mSign = m.tokenDelta > 0 ? '+' : '';
+      lines.push(`  ~ ${m.name}: ${m.beforeTokens} -> ${m.afterTokens} (${mSign}${m.tokenDelta} tok)`);
+      for (const b of m.breakingChanges) {
+        lines.push(`      ${paint(`BREAKING: ${b}`, ANSI.red, useColor)}`);
+      }
+    }
+  }
+
+  if (report.newFindings.length > 0) {
+    lines.push('');
+    lines.push(paint('New Findings Introduced', `${ANSI.bold}${ANSI.white}`, useColor));
+    lines.push(...formatFindingsSection(report.newFindings, useColor));
+  }
+
+  lines.push('');
+  lines.push(paint('-'.repeat(72), ANSI.dim, useColor));
+  if (report.passed) {
+    lines.push(paint('  STATUS: PASSED', `${ANSI.bold}${ANSI.green}`, useColor));
+  } else {
+    lines.push(
+      paint(`  STATUS: FAILED (${report.failureReasons.join('; ')})`, `${ANSI.bold}${ANSI.red}`, useColor),
+    );
   }
   lines.push('');
   return lines.join('\n');

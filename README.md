@@ -74,6 +74,7 @@ Top Context Token Consumers
 | --- | --- |
 | `mcp-scope inspect [opts] -- <cmd> [args...]` | Spawn an MCP stdio server, run handshake + `tools/list`, profile tokens & audit |
 | `mcp-scope scan <manifest.json> [opts]` | Offline audit of a JSON manifest (`{ tools, resources, prompts }` or tool array) |
+| `mcp-scope diff <before.json> <after.json> [opts]` | Compare two manifests for token delta, breaking schema changes & new findings |
 | `mcp-scope audit-config [path] [opts]` | Audit MCP client config files (auto-discovers local configs if path omitted) |
 | `mcp-scope rules [--format ...]` | List all built-in security, schema, token, and config rules |
 
@@ -160,21 +161,35 @@ if (!report.passed) {
 
 ## GitHub Actions CI Usage
 
-```yaml
-- name: Audit MCP server with mcp-scope
-  run: |
-    npx mcp-scope inspect \
-      --max-tokens 4000 \
-      --fail-on high \
-      --format sarif \
-      -o mcp-scope.sarif \
-      -- node ./dist/server.js
+Use the official `TopiTAP/mcp-scope` GitHub Action to audit your MCP server on every PR, post a summary comment, and upload SARIF findings:
 
-- name: Upload SARIF to GitHub Security
-  if: always()
-  uses: github/codeql-action/upload-sarif@v3
-  with:
-    sarif_file: mcp-scope.sarif
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+
+steps:
+  - uses: actions/checkout@v4
+  - uses: actions/setup-node@v4
+    with:
+      node-version: 22
+
+  - name: Audit MCP server with mcp-scope
+    uses: TopiTAP/mcp-scope@v0.2.0
+    with:
+      mode: inspect
+      command: node ./dist/server.js
+      max-tokens: 4000
+      fail-on: high
+      sarif-file: mcp-scope.sarif
+      comment-pr: true
+
+  - name: Upload SARIF to GitHub Security
+    if: always()
+    uses: github/codeql-action/upload-sarif@v3
+    with:
+      sarif_file: mcp-scope.sarif
 ```
 
 ---
@@ -182,8 +197,8 @@ if (!report.passed) {
 ## Roadmap
 
 - [x] `v0.1.0` — Stdio JSON-RPC client, BPE-calibrated token profiler, 25 schema/security/token/config rules, CLI, library API, Terminal/JSON/Markdown/SARIF reporters
-- [ ] `v0.2.0` — Official GitHub Action (`action.yml`) with automatic PR summary comments
-- [ ] `v0.3.0` — Streamable HTTP & SSE MCP transport + `mcp-scope diff` (schema & token regression diffs between builds)
+- [x] `v0.2.0` — Official GitHub Action (`action.yml`) with automatic PR summary comments + `mcp-scope diff` breaking-change & token-delta analyzer
+- [ ] `v0.3.0` — Streamable HTTP & SSE MCP transport
 - [ ] `v0.4.0` — Custom rulesets (`mcp-scope.config.json`) & interactive standalone HTML report
 
 ## License

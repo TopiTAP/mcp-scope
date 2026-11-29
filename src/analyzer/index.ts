@@ -13,7 +13,7 @@ import { SCHEMA_RULES, lintToolSchemas } from './schema-linter.js';
 import { SECURITY_RULES, scanSecurity } from './security-scanner.js';
 import { TOKEN_RULES, profileTokens } from './token-profiler.js';
 
-export const TOOL_VERSION = '0.1.0';
+export const TOOL_VERSION = '0.2.0';
 
 export const CORE_RULES: RuleDefinition[] = [
   ...SECURITY_RULES,

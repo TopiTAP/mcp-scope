@@ -1,0 +1,98 @@
+name: 'mcp-scope Audit'
+description: 'Profile MCP context token bloat, lint schemas, and scan for tool-poisoning security risks in CI.'
+author: 'Hamza Qasim (TopiTAP)'
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  mode:
+    description: 'Audit mode: inspect | scan | audit-config'
+    required: false
+    default: 'scan'
+  command:
+    description: 'For mode=inspect: stdio command to spawn the MCP server (e.g. "node ./dist/server.js")'
+    required: false
+    default: ''
+  manifest:
+    description: 'For mode=scan: path to MCP tools/list JSON manifest'
+    required: false
+    default: ''
+  config:
+    description: 'For mode=audit-config: path to MCP client config file'
+    required: false
+    default: ''
+  max-tokens:
+    description: 'Fail if total context token footprint exceeds this budget'
+    required: false
+    default: ''
+  max-tool-tokens:
+    description: 'Warn when a single tool exceeds this token threshold'
+    required: false
+    default: '500'
+  fail-on:
+    description: 'Fail when findings meet or exceed severity: critical | high | medium | low'
+    required: false
+    default: 'high'
+  live:
+    description: 'For mode=audit-config: launch enabled stdio servers for live token profiling'
+    required: false
+    default: 'false'
+  sarif-file:
+    description: 'Optional output path for SARIF 2.1.0 report'
+    required: false
+    default: ''
+  comment-pr:
+    description: 'Post/update a Markdown audit summary comment on pull requests (requires pull-requests: write)'
+    required: false
+    default: 'true'
+
+outputs:
+  score:
+    description: 'Health score (0-100)'
+    value: ${{ steps.run.outputs.score }}
+  grade:
+    description: 'Health grade (A-F)'
+    value: ${{ steps.run.outputs.grade }}
+  total-tokens:
+    description: 'Estimated context tokens per turn'
+    value: ${{ steps.run.outputs.total_tokens }}
+  findings-count:
+    description: 'Total audit findings count'
+    value: ${{ steps.run.outputs.findings_count }}
+  passed:
+    description: 'Whether the audit passed gating rules (true/false)'
+    value: ${{ steps.run.outputs.passed }}
+  sarif-file:
+    description: 'Path to generated SARIF file (if sarif-file input was set)'
+    value: ${{ steps.run.outputs.sarif_file }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Build mcp-scope action runner
+      shell: bash
+      run: |
+        if [ ! -f "${{ github.action_path }}/dist/cli.js" ]; then
+          cd "${{ github.action_path }}"
+          npm ci --no-audit --no-fund
+          npm run build
+        fi
+
+    - name: Run mcp-scope audit
+      id: run
+      shell: bash
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_MANIFEST: ${{ inputs.manifest }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_MAX_TOKENS: ${{ inputs.max-tokens }}
+        INPUT_MAX_TOOL_TOKENS: ${{ inputs.max-tool-tokens }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_LIVE: ${{ inputs.live }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        node "${{ github.action_path }}/scripts/run-action.mjs"

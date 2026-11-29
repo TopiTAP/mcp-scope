@@ -1,3 +1,4 @@
+import type { SnapshotDiffReport } from '../diff.js';
 import type {
   AuditReport,
   ConfigAuditReport,
@@ -8,12 +9,14 @@ import { formatJsonReport } from './json.js';
 import {
   formatMarkdownAuditReport,
   formatMarkdownConfigReport,
+  formatMarkdownDiffReport,
   formatMarkdownRules,
 } from './markdown.js';
 import { formatSarifAuditReport, formatSarifConfigReport } from './sarif.js';
 import {
   formatTerminalAuditReport,
   formatTerminalConfigReport,
+  formatTerminalDiffReport,
   formatTerminalRules,
 } from './terminal.js';
 
@@ -65,5 +68,20 @@ export function formatRulesList(
       return formatMarkdownRules(rules);
     default:
       return formatTerminalRules(rules, useColor);
+  }
+}
+
+export function formatDiffReport(
+  report: SnapshotDiffReport,
+  format: OutputFormat,
+  useColor = true,
+): string {
+  switch (format) {
+    case 'json':
+      return formatJsonReport(report);
+    case 'markdown':
+      return formatMarkdownDiffReport(report);
+    default:
+      return formatTerminalDiffReport(report, useColor);
   }
 }

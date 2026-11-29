@@ -5,6 +5,12 @@ All notable changes to `mcp-scope` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-11-30
+
+### Added
+- **Official GitHub Action (`action.yml` + `scripts/run-action.mjs`):** Run `mcp-scope` in GitHub Actions (`inspect`, `scan`, or `audit-config`), export outputs (`score`, `grade`, `total-tokens`, `findings-count`, `passed`, `sarif-file`), write Job Summaries, and automatically post/update PR summary comments.
+- **Snapshot & Manifest Diffing (`mcp-scope diff <before.json> <after.json>`):** Track token footprint deltas, added/removed tools, breaking schema changes (removed parameters, type changes, new required fields), and newly introduced security findings with `--fail-on-breaking`, `--fail-on-new-high`, and `--max-token-increase` CI gates.
+
 ## [0.1.0] - 2026-11-27
 
 ### Added
