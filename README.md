@@ -1,6 +1,8 @@
 # mcp-scope
 
 [![CI](https://github.com/TopiTAP/mcp-scope/actions/workflows/ci.yml/badge.svg)](https://github.com/TopiTAP/mcp-scope/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/@ha282504/mcp-scope.svg)](https://www.npmjs.com/package/@ha282504/mcp-scope)
+[![npm downloads](https://img.shields.io/npm/dm/@ha282504/mcp-scope.svg)](https://www.npmjs.com/package/@ha282504/mcp-scope)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org/)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-success.svg)](package.json)
@@ -190,10 +192,13 @@ steps:
       node-version: 22
 
   - name: Audit MCP server with mcp-scope
-    uses: TopiTAP/mcp-scope@v0.2.0
+    uses: TopiTAP/mcp-scope@v0.3.0
     with:
       mode: inspect
       command: node ./dist/server.js
+      # Or inspect a remote Streamable HTTP / SSE MCP server:
+      # url: https://mcp.example.com/mcp
+      # headers: 'Authorization: Bearer ${{ secrets.MCP_TOKEN }}'
       max-tokens: 4000
       fail-on: high
       sarif-file: mcp-scope.sarif
