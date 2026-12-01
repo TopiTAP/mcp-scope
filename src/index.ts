@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { CORE_RULES, TOOL_VERSION, analyzeSnapshot } from './analyzer/index.js';
+import {
+  inspectHttpServer,
+  type HttpInspectOptions,
+} from './client/http-client.js';
 import { inspectStdioServer, type StdioInspectOptions } from './client/stdio-client.js';
 import {
   CONFIG_RULES,
@@ -30,6 +34,14 @@ export {
   estimateMonthlyContextCostUsd,
 } from './tokens.js';
 export { McpStdioClient, inspectStdioServer, type StdioInspectOptions } from './client/stdio-client.js';
+export {
+  McpHttpClient,
+  SseStreamParser,
+  inspectHttpServer,
+  type HttpInspectOptions,
+  type HttpTransportMode,
+  type SseEvent,
+} from './client/http-client.js';
 export { lintToolSchemas, SCHEMA_RULES } from './analyzer/schema-linter.js';
 export { scanSecurity, SECURITY_RULES } from './analyzer/security-scanner.js';
 export { profileTokens, TOKEN_RULES } from './analyzer/token-profiler.js';
@@ -63,6 +75,14 @@ export async function inspectAndAuditStdio(
   auditOptions: AuditOptions = {},
 ): Promise<AuditReport> {
   const snapshot = await inspectStdioServer(stdioOptions);
+  return analyzeSnapshot(snapshot, auditOptions);
+}
+
+export async function inspectAndAuditHttp(
+  httpOptions: HttpInspectOptions,
+  auditOptions: AuditOptions = {},
+): Promise<AuditReport> {
+  const snapshot = await inspectHttpServer(httpOptions);
   return analyzeSnapshot(snapshot, auditOptions);
 }
 

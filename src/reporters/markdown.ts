@@ -18,6 +18,7 @@ export function formatMarkdownAuditReport(report: AuditReport): string {
   lines.push(`| Metric | Value |`);
   lines.push(`| --- | --- |`);
   lines.push(`| **Status** | ${report.passed ? 'PASSED' : `FAILED (${report.failureReasons.join('; ')})`} |`);
+  lines.push(`| **Transport** | \`${report.transport}\` |`);
   lines.push(`| **Health Score** | **${report.score}/100** (Grade **${report.grade}**) |`);
   lines.push(`| **Capabilities** | ${report.counts.tools} tools, ${report.counts.resources} resources, ${report.counts.prompts} prompts |`);
   lines.push(`| **Context Footprint** | ~${report.tokens.totalTokens.toLocaleString()} tokens/turn (~$${monthlyCost.toFixed(2)}/mo @ 100 turns/day) |`);

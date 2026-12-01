@@ -30,13 +30,16 @@ When you connect 4–6 MCP servers to Claude Code, Claude Desktop, or Cursor, th
 # 1. Inspect any live stdio MCP server
 npx @ha282504/mcp-scope inspect -- node ./dist/server.js
 
-# 2. Enforce a token budget and fail CI on high/critical findings
+# 2. Inspect a remote Streamable HTTP or SSE MCP server
+npx @ha282504/mcp-scope inspect https://mcp.example.com/mcp -H "Authorization: Bearer $TOKEN"
+
+# 3. Enforce a token budget and fail CI on high/critical findings
 npx @ha282504/mcp-scope inspect --max-tokens 3000 --fail-on high -- npx -y @modelcontextprotocol/server-memory
 
-# 3. Audit your local MCP config (Claude Desktop, .mcp.json, Cursor, VS Code)
+# 4. Audit your local MCP config (Claude Desktop, .mcp.json, Cursor, VS Code)
 npx @ha282504/mcp-scope audit-config ./claude_desktop_config.json --live
 
-# 4. Offline scan of an exported tools/list JSON manifest (fast CI)
+# 5. Offline scan of an exported tools/list JSON manifest (fast CI)
 npx @ha282504/mcp-scope scan ./tools-manifest.json --format sarif -o mcp-scope.sarif
 ```
 
@@ -73,6 +76,7 @@ Top Context Token Consumers
 | Command | Description |
 | --- | --- |
 | `mcp-scope inspect [opts] -- <cmd> [args...]` | Spawn an MCP stdio server, run handshake + `tools/list`, profile tokens & audit |
+| `mcp-scope inspect [opts] <https://...>` | Connect to a remote Streamable HTTP or legacy SSE MCP server, profile tokens & audit |
 | `mcp-scope scan <manifest.json> [opts]` | Offline audit of a JSON manifest (`{ tools, resources, prompts }` or tool array) |
 | `mcp-scope diff <before.json> <after.json> [opts]` | Compare two manifests for token delta, breaking schema changes & new findings |
 | `mcp-scope audit-config [path] [opts]` | Audit MCP client config files (auto-discovers local configs if path omitted) |
@@ -84,11 +88,14 @@ Top Context Token Consumers
 | --- | --- |
 | `-f, --format <fmt>` | `terminal` (default), `json`, `markdown`, or `sarif` |
 | `-o, --output <file>` | Write output to a file |
+| `--url <url>` | Explicit remote MCP server URL (`http://` or `https://`) |
+| `-H, --header <Key: Value>` | Custom HTTP header for remote MCP inspection (repeatable) |
+| `--transport <mode>` | HTTP transport mode: `auto` (default), `streamable-http`, or `sse` |
 | `--max-tokens <n>` | Fail (`exit 1`) if total token footprint exceeds `<n>` |
 | `--max-tool-tokens <n>` | Flag individual tools above `<n>` tokens (default: `500`) |
 | `--fail-on <severity>` | Fail (`exit 1`) on findings `>=` `critical`, `high`, `medium`, or `low` |
-| `--timeout <ms>` | Stdio MCP request timeout in milliseconds (default: `15000`) |
-| `--live` | For `audit-config`: also launch each enabled stdio server to compute combined token footprint |
+| `--timeout <ms>` | MCP handshake/request timeout in milliseconds (default: `15000`) |
+| `--live` | For `audit-config`: also probe enabled stdio & HTTP/SSE servers to compute combined token footprint |
 | `--no-color` | Disable ANSI terminal colors |
 
 ---
@@ -141,20 +148,27 @@ Top Context Token Consumers
 ## Programmatic API
 
 ```ts
-import { inspectAndAuditStdio, auditConfigFile, formatAuditReport } from 'mcp-scope';
+import {
+  inspectAndAuditStdio,
+  inspectAndAuditHttp,
+  formatAuditReport,
+} from '@ha282504/mcp-scope';
 
 const report = await inspectAndAuditStdio(
   { command: 'node', args: ['./dist/my-mcp-server.js'] },
   { maxTokens: 3000, failOn: 'high' },
 );
 
-console.log(`Score: ${report.score}/100 (${report.grade})`);
-console.log(`Total tokens/turn: ${report.tokens.totalTokens}`);
+const remoteReport = await inspectAndAuditHttp(
+  {
+    url: 'https://mcp.example.com/mcp',
+    headers: { Authorization: `Bearer ${process.env.MCP_TOKEN}` },
+  },
+  { maxTokens: 4000, failOn: 'high' },
+);
 
-if (!report.passed) {
-  console.error(formatAuditReport(report, 'markdown'));
-  process.exit(1);
-}
+console.log(`Score: ${report.score}/100 (${report.grade})`);
+console.log(`Remote transport: ${remoteReport.transport}`);
 ```
 
 ---
@@ -198,7 +212,7 @@ steps:
 
 - [x] `v0.1.0` — Stdio JSON-RPC client, BPE-calibrated token profiler, 25 schema/security/token/config rules, CLI, library API, Terminal/JSON/Markdown/SARIF reporters
 - [x] `v0.2.0` — Official GitHub Action (`action.yml`) with automatic PR summary comments + `mcp-scope diff` breaking-change & token-delta analyzer
-- [ ] `v0.3.0` — Streamable HTTP & SSE MCP transport
+- [x] `v0.3.0` — Streamable HTTP & legacy SSE remote MCP transport, auth headers, and live remote config auditing
 - [ ] `v0.4.0` — Custom rulesets (`mcp-scope.config.json`) & interactive standalone HTML report
 
 ## License

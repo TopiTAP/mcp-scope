@@ -9,6 +9,7 @@ import {
   evaluatePassStatus,
   sortFindings,
 } from '../analyzer/index.js';
+import { inspectHttpServer, type HttpTransportMode } from '../client/http-client.js';
 import { inspectStdioServer } from '../client/stdio-client.js';
 import type {
   AuditOptions,
@@ -16,6 +17,7 @@ import type {
   ConfigServerAuditSummary,
   Finding,
   McpConfigServerEntry,
+  McpInspectionSnapshot,
   RuleDefinition,
 } from '../types.js';
 
@@ -74,7 +76,7 @@ const SHELL_WRAPPERS = new Set(['sh', 'bash', 'zsh', 'cmd', 'cmd.exe', 'powershe
 
 function isHardcodedSecret(envKey: string, envValue: string): boolean {
   const trimmed = envValue.trim();
-  if (!trimmed || ENV_PLACEHOLDER.test(trimmed)) return false;
+  if (!trimmed || ENV_PLACEHOLDER.test(trimmed) || /\$\{[A-Z0-9_]+\}/i.test(trimmed)) return false;
 
   for (const regex of KNOWN_SECRET_PREFIXES) {
     if (regex.test(trimmed)) return true;
@@ -211,18 +213,23 @@ export async function auditConfigFile(
       });
     }
 
-    // CFG-001: Hardcoded secrets in env
-    if (entry.env && typeof entry.env === 'object') {
-      for (const [envKey, envValue] of Object.entries(entry.env)) {
-        if (typeof envValue === 'string' && isHardcodedSecret(envKey, envValue)) {
-          findings.push({
-            ruleId: 'CFG-001',
-            category: 'config',
-            severity: 'critical',
-            target: `server:${serverName}.env.${envKey}`,
-            message: `Hardcoded secret detected in env.${envKey} for server "${serverName}".`,
-            suggestion: `Store "${envKey}" in your OS environment or secret manager and reference "\${${envKey}}" instead.`,
-          });
+    // CFG-001: Hardcoded secrets in env or headers
+    for (const [blockName, block] of [
+      ['env', entry.env],
+      ['headers', entry.headers],
+    ] as const) {
+      if (block && typeof block === 'object') {
+        for (const [key, val] of Object.entries(block)) {
+          if (typeof val === 'string' && isHardcodedSecret(key, val)) {
+            findings.push({
+              ruleId: 'CFG-001',
+              category: 'config',
+              severity: 'critical',
+              target: `server:${serverName}.${blockName}.${key}`,
+              message: `Hardcoded secret detected in ${blockName}.${key} for server "${serverName}".`,
+              suggestion: `Store "${key}" in your OS environment or secret manager and reference "\${${key}}" instead.`,
+            });
+          }
         }
       }
     }
@@ -277,24 +284,43 @@ export async function auditConfigFile(
       disabled,
     };
 
-    // Optional live stdio probing for each enabled stdio server
-    if (options.live && !disabled && transport === 'stdio' && entry.command) {
+    // Optional live probing for enabled stdio or remote HTTP/SSE servers
+    if (options.live && !disabled && (transport === 'stdio' || transport === 'http')) {
       try {
-        const snapshot = await inspectStdioServer({
-          command: entry.command,
-          args: Array.isArray(entry.args) ? entry.args.map(String) : [],
-          env: entry.env,
-          timeoutMs: options.timeoutMs,
-        });
-        const report = analyzeSnapshot(snapshot, options);
-        summary.liveReport = report;
-        totalLiveTokens += report.tokens.totalTokens;
-
-        for (const f of report.findings) {
-          findings.push({
-            ...f,
-            target: `${serverName} -> ${f.target}`,
+        let snapshot: McpInspectionSnapshot | undefined;
+        if (transport === 'stdio' && entry.command) {
+          snapshot = await inspectStdioServer({
+            command: entry.command,
+            args: Array.isArray(entry.args) ? entry.args.map(String) : [],
+            env: entry.env,
+            timeoutMs: options.timeoutMs,
           });
+        } else if (transport === 'http' && entry.url) {
+          const mode: HttpTransportMode =
+            entry.type === 'sse'
+              ? 'sse'
+              : entry.type === 'streamable-http'
+                ? 'streamable-http'
+                : 'auto';
+          snapshot = await inspectHttpServer({
+            url: entry.url,
+            headers: entry.headers,
+            transport: mode,
+            timeoutMs: options.timeoutMs,
+          });
+        }
+
+        if (snapshot) {
+          const report = analyzeSnapshot(snapshot, options);
+          summary.liveReport = report;
+          totalLiveTokens += report.tokens.totalTokens;
+
+          for (const f of report.findings) {
+            findings.push({
+              ...f,
+              target: `${serverName} -> ${f.target}`,
+            });
+          }
         }
       } catch (err) {
         summary.liveError = err instanceof Error ? err.message : String(err);

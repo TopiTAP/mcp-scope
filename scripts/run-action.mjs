@@ -38,10 +38,33 @@ function buildBaseArgs() {
     if (!manifest) throw new Error('Input "manifest" is required when mode=scan.');
     args.push(manifest);
   } else if (mode === 'inspect') {
+    const url = (process.env.INPUT_URL || '').trim();
     const cmd = (process.env.INPUT_COMMAND || '').trim();
-    if (!cmd) throw new Error('Input "command" is required when mode=inspect.');
-    const parts = cmd.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
-    args.push('--', ...parts.map((p) => p.replace(/^['"]|['"]$/g, '')));
+    if (url) {
+      args.push('--url', url);
+      const transport = (process.env.INPUT_TRANSPORT || '').trim();
+      if (transport) args.push('--transport', transport);
+
+      const rawHeaders = (process.env.INPUT_HEADERS || '').trim();
+      if (rawHeaders) {
+        if (rawHeaders.startsWith('{')) {
+          const parsed = JSON.parse(rawHeaders);
+          for (const [k, v] of Object.entries(parsed)) {
+            args.push('--header', `${k}: ${String(v)}`);
+          }
+        } else {
+          for (const line of rawHeaders.split(/\r?\n/)) {
+            const trimmed = line.trim();
+            if (trimmed) args.push('--header', trimmed);
+          }
+        }
+      }
+    } else if (cmd) {
+      const parts = cmd.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
+      args.push('--', ...parts.map((p) => p.replace(/^['"]|['"]$/g, '')));
+    } else {
+      throw new Error('Either "command" or "url" input is required when mode=inspect.');
+    }
   } else {
     throw new Error(`Unsupported mode "${mode}". Expected: inspect, scan, or audit-config.`);
   }

@@ -6,6 +6,15 @@ import type {
   McpServerInfo,
   McpTool,
 } from '../types.js';
+import { TOOL_VERSION } from '../version.js';
+import {
+  DEFAULT_PROTOCOL_VERSION,
+  DEFAULT_TIMEOUT_MS,
+  collectServerSnapshot,
+  paginatedRequest,
+  parseServerInfo,
+  type JsonRpcResponse,
+} from './common.js';
 
 export interface StdioInspectOptions {
   command: string;
@@ -16,26 +25,12 @@ export interface StdioInspectOptions {
   protocolVersion?: string;
 }
 
-interface JsonRpcResponse {
-  jsonrpc?: string;
-  id?: number | string | null;
-  result?: Record<string, unknown>;
-  error?: {
-    code: number;
-    message: string;
-    data?: unknown;
-  };
-}
-
 interface PendingRequest {
   resolve: (value: Record<string, unknown>) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
   method: string;
 }
-
-const DEFAULT_TIMEOUT_MS = 15_000;
-const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
 
 export class McpStdioClient {
   private proc: ChildProcessWithoutNullStreams | null = null;
@@ -104,26 +99,14 @@ export class McpStdioClient {
         capabilities: {},
         clientInfo: {
           name: 'mcp-scope',
-          version: '0.1.0',
+          version: TOOL_VERSION,
         },
       }),
     ]);
 
     this.notify('notifications/initialized', {});
 
-    const rawServerInfo = initResult.serverInfo as Record<string, unknown> | undefined;
-    const serverInfo: McpServerInfo | undefined = rawServerInfo
-      ? {
-          name: String(rawServerInfo.name ?? 'unknown'),
-          version: rawServerInfo.version ? String(rawServerInfo.version) : undefined,
-          protocolVersion: initResult.protocolVersion
-            ? String(initResult.protocolVersion)
-            : undefined,
-        }
-      : undefined;
-
-    const capabilities = (initResult.capabilities as Record<string, unknown> | undefined) ?? {};
-    return { serverInfo, capabilities };
+    return parseServerInfo(initResult);
   }
 
   async listTools(): Promise<McpTool[]> {
@@ -188,27 +171,7 @@ export class McpStdioClient {
   }
 
   private async paginatedList<T>(method: string, field: string): Promise<T[]> {
-    const items: T[] = [];
-    let cursor: string | undefined;
-    let pages = 0;
-
-    while (pages < 50) {
-      pages++;
-      const params = cursor ? { cursor } : {};
-      const res = await this.request(method, params);
-      const pageItems = res[field];
-      if (Array.isArray(pageItems)) {
-        items.push(...(pageItems as T[]));
-      }
-      const nextCursor = res.nextCursor;
-      if (typeof nextCursor === 'string' && nextCursor.length > 0) {
-        cursor = nextCursor;
-      } else {
-        break;
-      }
-    }
-
-    return items;
+    return paginatedRequest<T>((m, p) => this.request(m, p), method, field);
   }
 
   private request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -328,12 +291,6 @@ export class McpStdioClient {
   }
 }
 
-function isMethodNotFound(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  const code = (err as Error & { code?: number }).code;
-  return code === -32601 || /method not found|not supported|not implemented/i.test(err.message);
-}
-
 /**
  * Spawns an MCP server over stdio, performs the MCP handshake, collects tools/resources/prompts,
  * and cleanly shuts down the process.
@@ -341,55 +298,7 @@ function isMethodNotFound(err: unknown): boolean {
 export async function inspectStdioServer(
   options: StdioInspectOptions,
 ): Promise<McpInspectionSnapshot> {
-  const start = Date.now();
   const client = new McpStdioClient(options);
   const sourceLabel = [options.command, ...(options.args ?? [])].join(' ');
-
-  try {
-    const { serverInfo, capabilities } = await client.connect();
-
-    let tools: McpTool[] = [];
-    let resources: McpResource[] = [];
-    let prompts: McpPrompt[] = [];
-
-    try {
-      tools = await client.listTools();
-    } catch (err) {
-      if (!isMethodNotFound(err)) throw err;
-    }
-
-    if (!capabilities || capabilities.resources !== undefined) {
-      try {
-        resources = await client.listResources();
-      } catch (err) {
-        if (!isMethodNotFound(err)) {
-          // Non-fatal: some servers advertise empty capabilities but omit resources/list
-        }
-      }
-    }
-
-    if (!capabilities || capabilities.prompts !== undefined) {
-      try {
-        prompts = await client.listPrompts();
-      } catch (err) {
-        if (!isMethodNotFound(err)) {
-          // Non-fatal
-        }
-      }
-    }
-
-    return {
-      source: sourceLabel,
-      transport: 'stdio',
-      serverInfo,
-      capabilities,
-      tools,
-      resources,
-      prompts,
-      stderr: client.getStderr().trim() || undefined,
-      durationMs: Date.now() - start,
-    };
-  } finally {
-    await client.close();
-  }
+  return collectServerSnapshot(client, sourceLabel, 'stdio');
 }

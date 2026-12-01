@@ -11,29 +11,33 @@ import {
   formatConfigReport,
   formatDiffReport,
   formatRulesList,
+  inspectAndAuditHttp,
   inspectAndAuditStdio,
   loadManifestSnapshot,
   scanManifestFile,
   type AuditOptions,
+  type HttpTransportMode,
   type OutputFormat,
   type Severity,
 } from './index.js';
 
 const VALID_FORMATS = new Set<OutputFormat>(['terminal', 'json', 'markdown', 'sarif']);
 const VALID_SEVERITIES = new Set<Severity>(['critical', 'high', 'medium', 'low', 'info']);
+const VALID_TRANSPORTS = new Set<HttpTransportMode>(['auto', 'streamable-http', 'sse']);
 
 function printHelp(): void {
   console.log(`mcp-scope v${TOOL_VERSION} — MCP Server Auditor, Token Profiler & Security Scanner
 
 USAGE:
   mcp-scope inspect [options] -- <command> [args...]
+  mcp-scope inspect [options] <https://...|http://...>
   mcp-scope scan <manifest.json> [options]
   mcp-scope diff <before.json> <after.json> [options]
   mcp-scope audit-config [config-path] [options]
   mcp-scope rules [--format terminal|json|markdown]
 
 COMMANDS:
-  inspect        Spawn an MCP server over stdio, profile context tokens, lint schemas & scan for tool poisoning
+  inspect        Inspect a live MCP server (stdio command or Streamable HTTP / SSE URL)
   scan           Audit an offline MCP tools/list JSON manifest (no live server required)
   diff           Compare two MCP manifests for token delta, breaking schema changes & new findings
   audit-config   Audit claude_desktop_config.json, .mcp.json, Cursor or VS Code MCP configs
@@ -42,17 +46,22 @@ COMMANDS:
 OPTIONS:
   -f, --format <fmt>        Output format: terminal | json | markdown | sarif (default: terminal)
   -o, --output <file>       Write report to a file instead of stdout
+  --url <url>               Remote MCP server URL (alternative to positional URL)
+  -H, --header <Key: Val>   Custom HTTP header for remote MCP inspection (repeatable)
+  --transport <mode>        HTTP transport: auto | streamable-http | sse (default: auto)
   --max-tokens <n>          Fail if total context token footprint exceeds <n>
   --max-tool-tokens <n>     Warn on any single tool exceeding <n> tokens (default: 500)
   --fail-on <severity>      Exit code 1 on findings >= severity: critical | high | medium | low
-  --timeout <ms>            Stdio MCP handshake/request timeout in ms (default: 15000)
-  --live                    (audit-config) Also launch & inspect each configured stdio MCP server
+  --timeout <ms>            MCP handshake/request timeout in ms (default: 15000)
+  --live                    (audit-config) Also probe configured stdio & HTTP/SSE MCP servers
   --no-color                Disable ANSI colors in terminal output
   -v, --version             Print mcp-scope version
   -h, --help                Show this help message
 
 EXAMPLES:
   mcp-scope inspect -- node ./dist/mcp-server.js
+  mcp-scope inspect https://mcp.example.com/mcp -H "Authorization: Bearer $TOKEN"
+  mcp-scope inspect http://localhost:3000/sse --transport sse --fail-on high
   mcp-scope inspect --max-tokens 3000 --fail-on high -- npx -y @modelcontextprotocol/server-memory
   mcp-scope scan ./tools-manifest.json --format sarif -o mcp-scope.sarif
   mcp-scope audit-config ./claude_desktop_config.json --live --format markdown
@@ -65,6 +74,9 @@ interface ParsedCliArgs {
   passthrough: string[];
   format: OutputFormat;
   output?: string;
+  url?: string;
+  headers: Record<string, string>;
+  transport: HttpTransportMode;
   maxTokens?: number;
   maxToolTokens?: number;
   maxTokenIncrease?: number;
@@ -76,6 +88,22 @@ interface ParsedCliArgs {
   useColor: boolean;
   help: boolean;
   version: boolean;
+}
+
+function parseHeaderFlag(raw: string | undefined): [string, string] {
+  if (!raw) {
+    throw new Error('Flag -H / --header requires a "Name: Value" string.');
+  }
+  const colonIdx = raw.indexOf(':');
+  if (colonIdx <= 0) {
+    throw new Error(`Invalid header "${raw}". Expected "Name: Value" format.`);
+  }
+  const name = raw.slice(0, colonIdx).trim();
+  const value = raw.slice(colonIdx + 1).trim();
+  if (!name) {
+    throw new Error(`Invalid header "${raw}". Header name cannot be empty.`);
+  }
+  return [name, value];
 }
 
 function parseNumberFlag(name: string, raw: string | undefined): number {
@@ -94,6 +122,8 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
     positionals: [],
     passthrough,
     format: 'terminal',
+    headers: {},
+    transport: 'auto',
     live: false,
     failOnBreaking: false,
     failOnNewHigh: false,
@@ -124,6 +154,21 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
       const val = mainArgs[++i];
       if (!val) throw new Error('Flag --output requires a file path.');
       parsed.output = val;
+    } else if (arg === '--url') {
+      const val = mainArgs[++i];
+      if (!val) throw new Error('Flag --url requires an http:// or https:// URL.');
+      parsed.url = val;
+    } else if (arg === '-H' || arg === '--header') {
+      const [name, value] = parseHeaderFlag(mainArgs[++i]);
+      parsed.headers[name] = value;
+    } else if (arg === '--transport') {
+      const val = mainArgs[++i] as HttpTransportMode | undefined;
+      if (!val || !VALID_TRANSPORTS.has(val)) {
+        throw new Error(
+          `Invalid --transport "${val ?? ''}". Expected: auto, streamable-http, or sse.`,
+        );
+      }
+      parsed.transport = val;
     } else if (arg === '--max-tokens') {
       parsed.maxTokens = parseNumberFlag('--max-tokens', mainArgs[++i]);
     } else if (arg === '--max-tool-tokens') {
@@ -199,9 +244,34 @@ async function main(): Promise<void> {
     }
 
     if (args.command === 'inspect') {
+      if (args.url && args.passthrough.length > 0) {
+        throw new Error('Cannot combine --url with a stdio command after "--".');
+      }
+
       const cmdParts = args.passthrough.length > 0 ? args.passthrough : args.positionals;
+      const inferredUrl =
+        args.url ??
+        (cmdParts.length === 1 && /^https?:\/\//i.test(cmdParts[0]!) ? cmdParts[0]! : undefined);
+
+      if (inferredUrl) {
+        const report = await inspectAndAuditHttp(
+          {
+            url: inferredUrl,
+            headers: Object.keys(args.headers).length > 0 ? args.headers : undefined,
+            transport: args.transport,
+            timeoutMs: args.timeoutMs,
+          },
+          auditOptions,
+        );
+        emitOutput(formatAuditReport(report, args.format, args.useColor), args.output);
+        if (!report.passed) process.exitCode = 1;
+        return;
+      }
+
       if (cmdParts.length === 0) {
-        throw new Error('Missing MCP server command. Usage: mcp-scope inspect -- <command> [args...]');
+        throw new Error(
+          'Missing MCP server target. Usage: mcp-scope inspect -- <command> [args...] OR mcp-scope inspect <https://...>',
+        );
       }
       const [command, ...cmdArgs] = cmdParts;
       const report = await inspectAndAuditStdio(

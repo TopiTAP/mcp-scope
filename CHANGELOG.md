@@ -5,6 +5,14 @@ All notable changes to `mcp-scope` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-02
+
+### Added
+- **Remote Streamable HTTP & Legacy SSE Transport (`src/client/http-client.ts`):** Inspect live remote MCP servers over Streamable HTTP (`POST` JSON / `text/event-stream`, `Mcp-Session-Id` lifecycle, `DELETE` cleanup) and legacy HTTP+SSE (`GET` SSE `endpoint` discovery + `POST` messages) with automatic protocol negotiation (`--transport auto|streamable-http|sse`).
+- **Remote CLI & Auth Support:** Run `mcp-scope inspect https://...` or `--url <url>` with repeatable `-H, --header "Authorization: Bearer ..."` headers.
+- **Live Remote Config Auditing & Header Secret Detection:** `audit-config --live` now probes configured remote `url` MCP servers over HTTP/SSE, and `CFG-001` flags hardcoded secrets inside server `headers` blocks.
+- **GitHub Action Remote Inputs:** Added `url`, `headers`, and `transport` inputs to `action.yml` and `scripts/run-action.mjs` for `mode: inspect`.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

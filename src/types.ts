@@ -83,9 +83,11 @@ export interface McpServerInfo {
   protocolVersion?: string;
 }
 
+export type McpTransport = 'stdio' | 'streamable-http' | 'sse' | 'manifest' | 'config';
+
 export interface McpInspectionSnapshot {
   source: string;
-  transport: 'stdio' | 'manifest' | 'config';
+  transport: McpTransport;
   serverInfo?: McpServerInfo;
   capabilities?: Record<string, unknown>;
   tools: McpTool[];
@@ -129,7 +131,7 @@ export interface AuditReport {
   toolVersion: string;
   timestamp: string;
   source: string;
-  transport: 'stdio' | 'manifest' | 'config';
+  transport: McpTransport;
   serverInfo?: McpServerInfo;
   durationMs: number;
   counts: {
@@ -158,6 +160,7 @@ export interface McpConfigServerEntry {
   args?: string[];
   env?: Record<string, string>;
   url?: string;
+  headers?: Record<string, string>;
   type?: string;
   disabled?: boolean;
   [key: string]: unknown;

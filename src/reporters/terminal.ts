@@ -88,7 +88,7 @@ export function formatTerminalAuditReport(report: AuditReport, useColor = true):
 
   const monthlyCost = estimateMonthlyContextCostUsd(report.tokens.totalTokens);
   lines.push(
-    `  Health Score : ${paint(`${report.score}/100 (Grade ${report.grade})`, gradeColor(report.grade), useColor)}    Duration: ${report.durationMs}ms`,
+    `  Health Score : ${paint(`${report.score}/100 (Grade ${report.grade})`, gradeColor(report.grade), useColor)}    Transport: ${report.transport}    Duration: ${report.durationMs}ms`,
   );
   lines.push(
     `  Capabilities : ${report.counts.tools} tools, ${report.counts.resources} resources, ${report.counts.prompts} prompts`,

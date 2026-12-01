@@ -11,9 +11,21 @@ inputs:
     required: false
     default: 'scan'
   command:
-    description: 'For mode=inspect: stdio command to spawn the MCP server (e.g. "node ./dist/server.js")'
+    description: 'For mode=inspect (stdio): command to spawn the MCP server (e.g. "node ./dist/server.js")'
     required: false
     default: ''
+  url:
+    description: 'For mode=inspect (remote): Streamable HTTP or SSE MCP server URL (e.g. "https://mcp.example.com/mcp")'
+    required: false
+    default: ''
+  headers:
+    description: 'For mode=inspect with url: optional HTTP headers (JSON object or newline-separated "Key: Value" lines)'
+    required: false
+    default: ''
+  transport:
+    description: 'For mode=inspect with url: auto | streamable-http | sse'
+    required: false
+    default: 'auto'
   manifest:
     description: 'For mode=scan: path to MCP tools/list JSON manifest'
     required: false
@@ -85,6 +97,9 @@ runs:
       env:
         INPUT_MODE: ${{ inputs.mode }}
         INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_HEADERS: ${{ inputs.headers }}
+        INPUT_TRANSPORT: ${{ inputs.transport }}
         INPUT_MANIFEST: ${{ inputs.manifest }}
         INPUT_CONFIG: ${{ inputs.config }}
         INPUT_MAX_TOKENS: ${{ inputs.max-tokens }}

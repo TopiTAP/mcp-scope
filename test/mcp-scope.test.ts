@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import {
   ALL_RULES,
+  SseStreamParser,
   auditConfigFile,
   diffSnapshots,
   estimateMonthlyContextCostUsd,
@@ -13,6 +18,7 @@ import {
   formatAuditReport,
   formatConfigReport,
   formatDiffReport,
+  inspectAndAuditHttp,
   inspectAndAuditStdio,
   lintToolSchemas,
   profileTokens,
@@ -21,6 +27,8 @@ import {
   type McpInspectionSnapshot,
   type McpTool,
 } from '../src/index.js';
+
+const execFileAsync = promisify(execFile);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Support running compiled tests from dist-test/test/
@@ -377,5 +385,369 @@ describe('snapshot diff engine', () => {
 
     const md = formatDiffReport(diff, 'markdown');
     assert.ok(md.includes('## mcp-scope Diff Report'));
+  });
+});
+
+function readHttpBody(req: IncomingMessage): Promise<string> {
+  return new Promise((resolveBody, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => resolveBody(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+describe('Streamable HTTP & SSE MCP client', () => {
+  it('parses SSE events across chunk boundaries, CRLF, comments, and multi-line data', () => {
+    const parser = new SseStreamParser();
+    const ev1 = parser.push(': keepalive\r\nevent: endpoint\r\ndata: /messages?session=1\r');
+    assert.equal(ev1.length, 0);
+
+    const ev2 = parser.push('\n\r\ndata: {"a":1}\ndata: {"b":2}\nid: 42\n\n');
+    assert.equal(ev2.length, 2);
+    assert.deepEqual(ev2[0], { event: 'endpoint', data: '/messages?session=1' });
+    assert.deepEqual(ev2[1], { event: 'message', data: '{"a":1}\n{"b":2}', id: '42' });
+
+    const ev3 = parser.push('data: trailing');
+    assert.equal(ev3.length, 0);
+    const flushed = parser.flush();
+    assert.deepEqual(flushed, [{ event: 'message', data: 'trailing', id: '42' }]);
+  });
+
+  it('inspects a Streamable HTTP MCP server with JSON, SSE, auth headers, pagination, and session DELETE', async () => {
+    let deleteCalled = false;
+    let receivedAuth = '';
+    const sessionId = 'sess-streamable-123';
+
+    const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+      if (req.url !== '/mcp') {
+        res.writeHead(404).end();
+        return;
+      }
+
+      if (req.headers.authorization !== 'Bearer test-secret') {
+        res.writeHead(401, { 'Content-Type': 'application/json' }).end('{"error":"unauthorized"}');
+        return;
+      }
+      receivedAuth = req.headers.authorization;
+
+      if (req.method === 'DELETE') {
+        if (req.headers['mcp-session-id'] === sessionId) {
+          deleteCalled = true;
+        }
+        res.writeHead(200).end();
+        return;
+      }
+
+      if (req.method === 'POST') {
+        const body = JSON.parse(await readHttpBody(req)) as {
+          id?: number;
+          method: string;
+          params?: { cursor?: string };
+        };
+
+        if (body.method === 'notifications/initialized') {
+          res.writeHead(202).end();
+          return;
+        }
+
+        if (body.method === 'initialize') {
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Mcp-Session-Id': sessionId,
+          });
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: body.id,
+              result: {
+                protocolVersion: '2025-03-26',
+                serverInfo: { name: 'streamable-http-demo', version: '1.2.3' },
+                capabilities: { tools: {}, resources: {}, prompts: {} },
+              },
+            }),
+          );
+          return;
+        }
+
+        if (body.method === 'tools/list') {
+          // Respond using Streamable HTTP SSE stream on POST for page 1, JSON for page 2
+          if (!body.params?.cursor) {
+            res.writeHead(200, {
+              'Content-Type': 'text/event-stream',
+              'Mcp-Session-Id': sessionId,
+            });
+            res.write(
+              `event: message\ndata: ${JSON.stringify({
+                jsonrpc: '2.0',
+                method: 'notifications/progress',
+                params: { progress: 1 },
+              })}\n\n`,
+            );
+            res.write(
+              `event: message\ndata: ${JSON.stringify({
+                jsonrpc: '2.0',
+                id: body.id,
+                result: {
+                  tools: [
+                    {
+                      name: 'get_status',
+                      description: 'Returns service health status.',
+                      inputSchema: { type: 'object', properties: {} },
+                      annotations: { readOnlyHint: true },
+                    },
+                  ],
+                  nextCursor: 'page-2',
+                },
+              })}\n\n`,
+            );
+            res.end();
+            return;
+          }
+
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: body.id,
+              result: {
+                tools: [
+                  {
+                    name: 'list_items',
+                    description: 'Lists items in the workspace.',
+                    inputSchema: {
+                      type: 'object',
+                      properties: {
+                        limit: { type: 'integer', description: 'Max items to return.' },
+                      },
+                    },
+                    annotations: { readOnlyHint: true },
+                  },
+                ],
+              },
+            }),
+          );
+          return;
+        }
+
+        if (body.method === 'resources/list') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: body.id,
+              result: { resources: [{ uri: 'memo://readme', name: 'readme', description: 'Docs' }] },
+            }),
+          );
+          return;
+        }
+
+        if (body.method === 'prompts/list') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { prompts: [] } }));
+          return;
+        }
+      }
+
+      res.writeHead(405).end();
+    });
+
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const url = `http://127.0.0.1:${addr.port}/mcp`;
+
+    try {
+      const report = await inspectAndAuditHttp(
+        {
+          url,
+          headers: { Authorization: 'Bearer test-secret' },
+          timeoutMs: 5000,
+        },
+        { failOn: 'low' },
+      );
+
+      assert.equal(report.transport, 'streamable-http');
+      assert.equal(report.serverInfo?.name, 'streamable-http-demo');
+      assert.equal(report.counts.tools, 2);
+      assert.equal(report.counts.resources, 1);
+      assert.equal(report.grade, 'A');
+      assert.equal(report.passed, true);
+      assert.equal(receivedAuth, 'Bearer test-secret');
+      assert.equal(deleteCalled, true);
+
+      // Also verify CLI inspect with positional URL and -H flag
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [CLI_ENTRY, 'inspect', url, '-H', 'Authorization: Bearer test-secret', '--format', 'json'],
+        { encoding: 'utf8' },
+      );
+      const cliJson = JSON.parse(stdout) as { transport: string; counts: { tools: number } };
+      assert.equal(cliJson.transport, 'streamable-http');
+      assert.equal(cliJson.counts.tools, 2);
+    } finally {
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    }
+  });
+
+  it('auto-falls back from Streamable HTTP to legacy HTTP+SSE transport', async () => {
+    const sseClients = new Set<ServerResponse>();
+
+    const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+      const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+
+      if (reqUrl.pathname === '/sse' && req.method === 'POST') {
+        // Legacy SSE servers reject POST on /sse
+        res.writeHead(405, { Allow: 'GET' }).end('Method Not Allowed');
+        return;
+      }
+
+      if (reqUrl.pathname === '/sse' && req.method === 'GET') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        sseClients.add(res);
+        req.on('close', () => sseClients.delete(res));
+        res.write('event: endpoint\ndata: /messages?sessionId=legacy-1\n\n');
+        return;
+      }
+
+      if (reqUrl.pathname === '/messages' && req.method === 'POST') {
+        const body = JSON.parse(await readHttpBody(req)) as { id?: number; method: string };
+        res.writeHead(202).end('Accepted');
+
+        const sendSse = (payload: unknown) => {
+          const chunk = `event: message\ndata: ${JSON.stringify(payload)}\n\n`;
+          for (const client of sseClients) {
+            client.write(chunk);
+          }
+        };
+
+        if (body.method === 'initialize') {
+          sendSse({
+            jsonrpc: '2.0',
+            id: body.id,
+            result: {
+              protocolVersion: '2024-11-05',
+              serverInfo: { name: 'legacy-sse-demo', version: '0.9.0' },
+              capabilities: { tools: {} },
+            },
+          });
+        } else if (body.method === 'tools/list') {
+          sendSse({
+            jsonrpc: '2.0',
+            id: body.id,
+            result: {
+              tools: [
+                {
+                  name: 'read_note',
+                  description: 'Reads a note by ID.',
+                  inputSchema: {
+                    type: 'object',
+                    properties: {
+                      id: { type: 'string', description: 'Note identifier.' },
+                    },
+                    required: ['id'],
+                  },
+                  annotations: { readOnlyHint: true },
+                },
+              ],
+            },
+          });
+        }
+        return;
+      }
+
+      res.writeHead(404).end();
+    });
+
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const url = `http://127.0.0.1:${addr.port}/sse`;
+
+    const tmpDir = mkdtempSync(join(tmpdir(), 'mcp-scope-test-'));
+    try {
+      const report = await inspectAndAuditHttp({ url, timeoutMs: 5000 });
+      assert.equal(report.transport, 'sse');
+      assert.equal(report.serverInfo?.name, 'legacy-sse-demo');
+      assert.equal(report.counts.tools, 1);
+      assert.equal(report.grade, 'A');
+
+      // Verify audit-config --live probes remote HTTP/SSE servers and checks header secrets
+      const cfgPath = join(tmpDir, 'mcp.json');
+      writeFileSync(
+        cfgPath,
+        JSON.stringify({
+          mcpServers: {
+            'local-sse': {
+              url,
+              type: 'sse',
+              headers: { Authorization: 'Bearer ${REMOTE_MCP_TOKEN}' },
+            },
+          },
+        }),
+        'utf8',
+      );
+      const cfgReport = await auditConfigFile(cfgPath, { live: true, timeoutMs: 5000 });
+      assert.equal(cfgReport.servers[0]?.liveReport?.transport, 'sse');
+      assert.ok(cfgReport.totalLiveTokens > 0);
+      assert.equal(cfgReport.findings.length, 0);
+    } finally {
+      for (const client of sseClients) client.end();
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('surfaces HTTP 401 authentication errors clearly without masking them', async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(401).end('Unauthorized');
+    });
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const url = `http://127.0.0.1:${addr.port}/mcp`;
+
+    try {
+      await assert.rejects(
+        () => inspectAndAuditHttp({ url, timeoutMs: 3000 }),
+        /401/,
+      );
+    } finally {
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    }
+  });
+
+  it('flags hardcoded secrets inside remote server headers via CFG-001', async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'mcp-scope-hdr-'));
+    try {
+      const cfgPath = join(tmpDir, 'mcp.json');
+      writeFileSync(
+        cfgPath,
+        JSON.stringify({
+          mcpServers: {
+            'remote-leaky': {
+              url: 'https://mcp.example.com/mcp',
+              headers: {
+                Authorization: 'Bearer sk-ant-api03-1234567890abcdefghijklmnop',
+              },
+            },
+          },
+        }),
+        'utf8',
+      );
+      const report = await auditConfigFile(cfgPath, { failOn: 'critical' });
+      assert.equal(report.passed, false);
+      assert.ok(
+        report.findings.some(
+          (f) => f.ruleId === 'CFG-001' && f.target.includes('headers.Authorization'),
+        ),
+      );
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
