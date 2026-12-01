@@ -52,7 +52,7 @@
     "build": "npm run clean && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && npm run test:ts",
-    "test:ts": "tsc -p tsconfig.test.json && node --test dist-test/test",
+    "test:ts": "tsc -p tsconfig.test.json && node scripts/run-tests.mjs",
     "prepublishOnly": "npm run build && npm run test:ts"
   },
   "dependencies": {},
