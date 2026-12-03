@@ -9,6 +9,12 @@ import {
   type Severity,
   type SeverityCounts,
 } from '../types.js';
+import {
+  applyRulesetPolicy,
+  evaluateCustomRules,
+  resolveEffectiveAuditOptions,
+  toCustomRuleDefinitions,
+} from '../ruleset.js';
 import { TOOL_VERSION } from '../version.js';
 import { SCHEMA_RULES, lintToolSchemas } from './schema-linter.js';
 import { SECURITY_RULES, scanSecurity } from './security-scanner.js';
@@ -93,11 +99,14 @@ export function analyzeSnapshot(
   snapshot: McpInspectionSnapshot,
   options: AuditOptions = {},
 ): AuditReport {
+  const effectiveOptions = resolveEffectiveAuditOptions(options);
+  const ruleset = effectiveOptions.ruleset;
+
   const { profile, findings: tokenFindings } = profileTokens(
     snapshot.tools,
     snapshot.resources,
     snapshot.prompts,
-    options,
+    effectiveOptions,
   );
   const schemaFindings = lintToolSchemas(snapshot.tools);
   const securityFindings = scanSecurity(
@@ -105,19 +114,31 @@ export function analyzeSnapshot(
     snapshot.resources,
     snapshot.prompts,
   );
+  const customFindings = evaluateCustomRules(
+    snapshot.tools,
+    ruleset?.customRules ?? [],
+    ruleset,
+  );
 
-  const findings = sortFindings([
+  const rawFindings = [
     ...securityFindings,
     ...schemaFindings,
     ...tokenFindings,
-  ]);
+    ...customFindings,
+  ];
+  const findings = sortFindings(applyRulesetPolicy(rawFindings, ruleset));
   const severityCounts = countSeverities(findings);
   const { score, grade } = calculateHealthScore(severityCounts);
   const { passed, failureReasons } = evaluatePassStatus(
     findings,
-    options,
+    effectiveOptions,
     profile.budgetExceeded,
   );
+
+  const customRuleDefs =
+    ruleset?.customRules && ruleset.customRules.length > 0
+      ? toCustomRuleDefinitions(ruleset.customRules)
+      : undefined;
 
   return {
     toolVersion: TOOL_VERSION,
@@ -138,6 +159,7 @@ export function analyzeSnapshot(
     grade,
     passed,
     failureReasons,
+    ...(customRuleDefs ? { customRules: customRuleDefs } : {}),
   };
 }
 

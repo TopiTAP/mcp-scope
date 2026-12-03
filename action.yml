@@ -50,8 +50,16 @@ inputs:
     description: 'For mode=audit-config: launch enabled stdio servers for live token profiling'
     required: false
     default: 'false'
+  rules-config:
+    description: 'Optional path to mcp-scope.config.json custom ruleset'
+    required: false
+    default: ''
   sarif-file:
     description: 'Optional output path for SARIF 2.1.0 report'
+    required: false
+    default: ''
+  html-file:
+    description: 'Optional output path for interactive standalone HTML report'
     required: false
     default: ''
   comment-pr:
@@ -78,6 +86,9 @@ outputs:
   sarif-file:
     description: 'Path to generated SARIF file (if sarif-file input was set)'
     value: ${{ steps.run.outputs.sarif_file }}
+  html-file:
+    description: 'Path to generated HTML report file (if html-file input was set)'
+    value: ${{ steps.run.outputs.html_file }}
 
 runs:
   using: 'composite'
@@ -106,7 +117,9 @@ runs:
         INPUT_MAX_TOOL_TOKENS: ${{ inputs.max-tool-tokens }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_LIVE: ${{ inputs.live }}
+        INPUT_RULES_CONFIG: ${{ inputs.rules-config }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_HTML_FILE: ${{ inputs.html-file }}
         INPUT_COMMENT_PR: ${{ inputs.comment-pr }}
         GITHUB_TOKEN: ${{ github.token }}
       run: |

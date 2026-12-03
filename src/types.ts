@@ -146,6 +146,47 @@ export interface AuditReport {
   grade: HealthGrade;
   passed: boolean;
   failureReasons: string[];
+  customRules?: RuleDefinition[];
+}
+
+export type RuleOverrideValue =
+  | boolean
+  | 'off'
+  | Severity
+  | {
+      enabled?: boolean;
+      severity?: Severity;
+    };
+
+export type CustomRuleField = 'name' | 'description' | 'schema' | 'all';
+
+export interface CustomRuleDefinition {
+  id: string;
+  title: string;
+  description?: string;
+  severity: Severity;
+  category?: RuleCategory;
+  pattern: string;
+  flags?: string;
+  mode?: 'forbid' | 'require';
+  fields?: CustomRuleField[];
+  suggestion?: string;
+}
+
+export interface RulesetIgnoreConfig {
+  rules?: string[];
+  tools?: string[];
+  targets?: string[];
+}
+
+export interface McpScopeRulesetConfig {
+  maxTokens?: number;
+  maxToolTokens?: number;
+  maxToolsCount?: number;
+  failOn?: Severity;
+  rules?: Record<string, RuleOverrideValue>;
+  ignore?: RulesetIgnoreConfig;
+  customRules?: CustomRuleDefinition[];
 }
 
 export interface AuditOptions {
@@ -153,6 +194,8 @@ export interface AuditOptions {
   failOn?: Severity;
   maxToolTokens?: number;
   maxToolsCount?: number;
+  ruleset?: McpScopeRulesetConfig;
+  rulesetPath?: string;
 }
 
 export interface McpConfigServerEntry {
@@ -188,9 +231,10 @@ export interface ConfigAuditReport {
   grade: HealthGrade;
   passed: boolean;
   failureReasons: string[];
+  customRules?: RuleDefinition[];
 }
 
-export type OutputFormat = 'terminal' | 'json' | 'markdown' | 'sarif';
+export type OutputFormat = 'terminal' | 'json' | 'markdown' | 'sarif' | 'html';
 
 export const SEVERITY_ORDER: Record<Severity, number> = {
   critical: 5,

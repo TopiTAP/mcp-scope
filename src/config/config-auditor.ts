@@ -11,6 +11,7 @@ import {
 } from '../analyzer/index.js';
 import { inspectHttpServer, type HttpTransportMode } from '../client/http-client.js';
 import { inspectStdioServer } from '../client/stdio-client.js';
+import { applyRulesetPolicy, resolveEffectiveAuditOptions } from '../ruleset.js';
 import type {
   AuditOptions,
   ConfigAuditReport,
@@ -159,6 +160,7 @@ export async function auditConfigFile(
   configPath: string,
   options: AuditConfigOptions = {},
 ): Promise<ConfigAuditReport> {
+  const effectiveOptions = resolveEffectiveAuditOptions(options) as AuditConfigOptions;
   const absolutePath = resolve(configPath);
   const rawContent = readFileSync(absolutePath, 'utf8');
   let parsed: Record<string, unknown>;
@@ -311,7 +313,7 @@ export async function auditConfigFile(
         }
 
         if (snapshot) {
-          const report = analyzeSnapshot(snapshot, options);
+          const report = analyzeSnapshot(snapshot, effectiveOptions);
           summary.liveReport = report;
           totalLiveTokens += report.tokens.totalTokens;
 
@@ -331,26 +333,26 @@ export async function auditConfigFile(
   }
 
   const budgetExceeded =
-    options.live === true &&
-    options.maxTokens !== undefined &&
-    totalLiveTokens > options.maxTokens;
+    effectiveOptions.live === true &&
+    effectiveOptions.maxTokens !== undefined &&
+    totalLiveTokens > effectiveOptions.maxTokens;
 
-  if (budgetExceeded && options.maxTokens !== undefined) {
+  if (budgetExceeded && effectiveOptions.maxTokens !== undefined) {
     findings.push({
       ruleId: 'TOK-001',
       category: 'tokens',
       severity: 'high',
       target: 'config',
-      message: `Combined context footprint across all MCP servers (~${totalLiveTokens} tokens) exceeds budget of ${options.maxTokens} tokens.`,
+      message: `Combined context footprint across all MCP servers (~${totalLiveTokens} tokens) exceeds budget of ${effectiveOptions.maxTokens} tokens.`,
       suggestion: 'Disable unused MCP servers or trim high-token tool definitions.',
-      details: { totalLiveTokens, maxTokens: options.maxTokens },
+      details: { totalLiveTokens, maxTokens: effectiveOptions.maxTokens },
     });
   }
 
-  const sorted = sortFindings(findings);
+  const sorted = sortFindings(applyRulesetPolicy(findings, effectiveOptions.ruleset));
   const severityCounts = countSeverities(sorted);
   const { score, grade } = calculateHealthScore(severityCounts);
-  const { passed, failureReasons } = evaluatePassStatus(sorted, options, budgetExceeded);
+  const { passed, failureReasons } = evaluatePassStatus(sorted, effectiveOptions, budgetExceeded);
 
   return {
     toolVersion: TOOL_VERSION,

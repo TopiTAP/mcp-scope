@@ -5,6 +5,12 @@ import type {
   OutputFormat,
   RuleDefinition,
 } from '../types.js';
+import {
+  formatHtmlAuditReport,
+  formatHtmlConfigReport,
+  formatHtmlDiffReport,
+  formatHtmlRules,
+} from './html.js';
 import { formatJsonReport } from './json.js';
 import {
   formatMarkdownAuditReport,
@@ -32,6 +38,8 @@ export function formatAuditReport(
       return formatMarkdownAuditReport(report);
     case 'sarif':
       return formatSarifAuditReport(report);
+    case 'html':
+      return formatHtmlAuditReport(report);
     case 'terminal':
     default:
       return formatTerminalAuditReport(report, useColor);
@@ -50,6 +58,8 @@ export function formatConfigReport(
       return formatMarkdownConfigReport(report);
     case 'sarif':
       return formatSarifConfigReport(report);
+    case 'html':
+      return formatHtmlConfigReport(report);
     case 'terminal':
     default:
       return formatTerminalConfigReport(report, useColor);
@@ -66,6 +76,8 @@ export function formatRulesList(
       return formatJsonReport(rules);
     case 'markdown':
       return formatMarkdownRules(rules);
+    case 'html':
+      return formatHtmlRules(rules);
     default:
       return formatTerminalRules(rules, useColor);
   }
@@ -81,6 +93,8 @@ export function formatDiffReport(
       return formatJsonReport(report);
     case 'markdown':
       return formatMarkdownDiffReport(report);
+    case 'html':
+      return formatHtmlDiffReport(report);
     default:
       return formatTerminalDiffReport(report, useColor);
   }

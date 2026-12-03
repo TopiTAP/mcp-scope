@@ -1,6 +1,6 @@
 import { CORE_RULES, TOOL_VERSION } from '../analyzer/index.js';
 import { CONFIG_RULES } from '../config/config-auditor.js';
-import type { AuditReport, ConfigAuditReport, Finding, Severity } from '../types.js';
+import type { AuditReport, ConfigAuditReport, Finding, RuleDefinition, Severity } from '../types.js';
 
 function mapSarifLevel(severity: Severity): 'error' | 'warning' | 'note' {
   if (severity === 'critical' || severity === 'high') return 'error';
@@ -8,8 +8,12 @@ function mapSarifLevel(severity: Severity): 'error' | 'warning' | 'note' {
   return 'note';
 }
 
-function buildSarifLog(findings: Finding[], artifactUri: string): string {
-  const allRules = [...CORE_RULES, ...CONFIG_RULES];
+function buildSarifLog(
+  findings: Finding[],
+  artifactUri: string,
+  extraRules: RuleDefinition[] = [],
+): string {
+  const allRules = [...CORE_RULES, ...CONFIG_RULES, ...extraRules];
   const ruleMap = new Map(allRules.map((r) => [r.id, r]));
 
   const sarif = {
@@ -76,7 +80,7 @@ function buildSarifLog(findings: Finding[], artifactUri: string): string {
 }
 
 export function formatSarifAuditReport(report: AuditReport): string {
-  return buildSarifLog(report.findings, report.source);
+  return buildSarifLog(report.findings, report.source, report.customRules ?? []);
 }
 
 export function formatSarifConfigReport(report: ConfigAuditReport): string {

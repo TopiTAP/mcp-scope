@@ -61,6 +61,16 @@ export {
 } from './config/config-auditor.js';
 export { formatAuditReport, formatConfigReport, formatDiffReport, formatRulesList } from './reporters/index.js';
 export {
+  DEFAULT_RULESET_FILENAMES,
+  applyRulesetPolicy,
+  createStarterRulesetJson,
+  discoverRulesetConfigPath,
+  evaluateCustomRules,
+  loadRulesetConfig,
+  resolveEffectiveAuditOptions,
+  toCustomRuleDefinitions,
+} from './ruleset.js';
+export {
   diffSnapshots,
   loadManifestSnapshot,
   type DiffOptions,

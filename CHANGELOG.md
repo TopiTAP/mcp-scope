@@ -5,6 +5,20 @@ All notable changes to `mcp-scope` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-03
+
+### Added
+- **Custom Rulesets (`mcp-scope.config.json` / `.mcp-scoperc.json`):**
+  - Auto-discovers `mcp-scope.config.json` or `.mcp-scoperc.json` in the working directory (bypass with `--no-config` or specify explicitly with `--rules-config <file>`).
+  - Supports project-level `maxTokens`, `maxToolTokens`, `maxToolsCount`, and `failOn` defaults, per-rule enable/disable and severity overrides (`rules`), wildcard `ignore` patterns (`tools`, `rules`, `targets`), and custom regex rules (`customRules` with `forbid` / `require` modes and field targeting).
+  - Added `mcp-scope init` command to scaffold a starter `mcp-scope.config.json`.
+  - Custom rule definitions are automatically included in SARIF 2.1.0 output.
+- **Interactive Standalone HTML Reports (`--format html`):**
+  - Zero-dependency, XSS-safe, offline-ready HTML report across `inspect`, `scan`, `audit-config`, `diff`, and `rules`.
+  - Features dark/light theme toggle, JSON export button, sortable/searchable tool token breakdown, and interactive severity/category/text finding filters.
+- **GitHub Action Inputs/Outputs:**
+  - Added `rules-config` input and `html-file` input/output to `action.yml` and `scripts/run-action.mjs`.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added

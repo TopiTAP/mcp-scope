@@ -1,6 +1,6 @@
 {
   "name": "@ha282504/mcp-scope",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Zero-dependency MCP server auditor, context token profiler, schema linter, and tool-poisoning security scanner.",
   "keywords": [
     "mcp",

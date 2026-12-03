@@ -29,6 +29,9 @@ function buildBaseArgs() {
   const failOn = (process.env.INPUT_FAIL_ON || '').trim();
   if (failOn) args.push('--fail-on', failOn);
 
+  const rulesConfig = (process.env.INPUT_RULES_CONFIG || '').trim();
+  if (rulesConfig) args.push('--rules-config', rulesConfig);
+
   if (mode === 'audit-config') {
     const cfg = (process.env.INPUT_CONFIG || '').trim();
     if (cfg) args.push(cfg);
@@ -159,6 +162,16 @@ async function main() {
       const absSarif = resolve(sarifPath);
       writeFileSync(absSarif, sarifRes.stdout, 'utf8');
       setOutput('sarif_file', absSarif);
+    }
+  }
+
+  const htmlPath = (process.env.INPUT_HTML_FILE || '').trim();
+  if (htmlPath) {
+    const htmlRes = runCli([...baseArgs, '--format', 'html']);
+    if (htmlRes.stdout) {
+      const absHtml = resolve(htmlPath);
+      writeFileSync(absHtml, htmlRes.stdout, 'utf8');
+      setOutput('html_file', absHtml);
     }
   }
 

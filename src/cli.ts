@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   ALL_RULES,
   TOOL_VERSION,
   auditConfigFile,
+  createStarterRulesetJson,
   diffSnapshots,
   discoverMcpConfigPaths,
+  discoverRulesetConfigPath,
   formatAuditReport,
   formatConfigReport,
   formatDiffReport,
@@ -14,14 +16,16 @@ import {
   inspectAndAuditHttp,
   inspectAndAuditStdio,
   loadManifestSnapshot,
+  loadRulesetConfig,
   scanManifestFile,
   type AuditOptions,
   type HttpTransportMode,
+  type McpScopeRulesetConfig,
   type OutputFormat,
   type Severity,
 } from './index.js';
 
-const VALID_FORMATS = new Set<OutputFormat>(['terminal', 'json', 'markdown', 'sarif']);
+const VALID_FORMATS = new Set<OutputFormat>(['terminal', 'json', 'markdown', 'sarif', 'html']);
 const VALID_SEVERITIES = new Set<Severity>(['critical', 'high', 'medium', 'low', 'info']);
 const VALID_TRANSPORTS = new Set<HttpTransportMode>(['auto', 'streamable-http', 'sse']);
 
@@ -34,18 +38,23 @@ USAGE:
   mcp-scope scan <manifest.json> [options]
   mcp-scope diff <before.json> <after.json> [options]
   mcp-scope audit-config [config-path] [options]
-  mcp-scope rules [--format terminal|json|markdown]
+  mcp-scope init [options]
+  mcp-scope rules [--format terminal|json|markdown|html]
 
 COMMANDS:
   inspect        Inspect a live MCP server (stdio command or Streamable HTTP / SSE URL)
   scan           Audit an offline MCP tools/list JSON manifest (no live server required)
   diff           Compare two MCP manifests for token delta, breaking schema changes & new findings
   audit-config   Audit claude_desktop_config.json, .mcp.json, Cursor or VS Code MCP configs
+  init           Create a starter mcp-scope.config.json ruleset in the current directory
   rules          List all built-in security, schema, token, and config rules
 
 OPTIONS:
-  -f, --format <fmt>        Output format: terminal | json | markdown | sarif (default: terminal)
+  -f, --format <fmt>        Output format: terminal | json | markdown | sarif | html (default: terminal)
   -o, --output <file>       Write report to a file instead of stdout
+  --rules-config <file>     Path to custom ruleset file (auto-discovers mcp-scope.config.json)
+  --no-config               Disable auto-discovery of mcp-scope.config.json
+  --force                   (init) Overwrite an existing mcp-scope.config.json
   --url <url>               Remote MCP server URL (alternative to positional URL)
   -H, --header <Key: Val>   Custom HTTP header for remote MCP inspection (repeatable)
   --transport <mode>        HTTP transport: auto | streamable-http | sse (default: auto)
@@ -59,12 +68,12 @@ OPTIONS:
   -h, --help                Show this help message
 
 EXAMPLES:
+  mcp-scope init
   mcp-scope inspect -- node ./dist/mcp-server.js
   mcp-scope inspect https://mcp.example.com/mcp -H "Authorization: Bearer $TOKEN"
-  mcp-scope inspect http://localhost:3000/sse --transport sse --fail-on high
-  mcp-scope inspect --max-tokens 3000 --fail-on high -- npx -y @modelcontextprotocol/server-memory
+  mcp-scope inspect --format html -o report.html -- node ./dist/mcp-server.js
   mcp-scope scan ./tools-manifest.json --format sarif -o mcp-scope.sarif
-  mcp-scope audit-config ./claude_desktop_config.json --live --format markdown
+  mcp-scope audit-config ./claude_desktop_config.json --live --format html -o audit.html
 `);
 }
 
@@ -74,6 +83,9 @@ interface ParsedCliArgs {
   passthrough: string[];
   format: OutputFormat;
   output?: string;
+  rulesConfig?: string;
+  noConfig: boolean;
+  force: boolean;
   url?: string;
   headers: Record<string, string>;
   transport: HttpTransportMode;
@@ -122,6 +134,8 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
     positionals: [],
     passthrough,
     format: 'terminal',
+    noConfig: false,
+    force: false,
     headers: {},
     transport: 'auto',
     live: false,
@@ -140,6 +154,10 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
       parsed.version = true;
     } else if (arg === '--live') {
       parsed.live = true;
+    } else if (arg === '--no-config') {
+      parsed.noConfig = true;
+    } else if (arg === '--force') {
+      parsed.force = true;
     } else if (arg === '--no-color') {
       parsed.useColor = false;
     } else if (arg === '--color') {
@@ -147,13 +165,19 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
     } else if (arg === '-f' || arg === '--format') {
       const val = mainArgs[++i] as OutputFormat | undefined;
       if (!val || !VALID_FORMATS.has(val)) {
-        throw new Error(`Invalid --format "${val ?? ''}". Expected: terminal, json, markdown, or sarif.`);
+        throw new Error(
+          `Invalid --format "${val ?? ''}". Expected: terminal, json, markdown, sarif, or html.`,
+        );
       }
       parsed.format = val;
     } else if (arg === '-o' || arg === '--output') {
       const val = mainArgs[++i];
       if (!val) throw new Error('Flag --output requires a file path.');
       parsed.output = val;
+    } else if (arg === '--rules-config' || arg === '--ruleset') {
+      const val = mainArgs[++i];
+      if (!val) throw new Error(`Flag ${arg} requires a ruleset JSON file path.`);
+      parsed.rulesConfig = val;
     } else if (arg === '--url') {
       const val = mainArgs[++i];
       if (!val) throw new Error('Flag --url requires an http:// or https:// URL.');
@@ -230,13 +254,59 @@ async function main(): Promise<void> {
     return;
   }
 
+  let ruleset: McpScopeRulesetConfig | undefined;
+  let rulesetPath: string | undefined;
+  if (!args.noConfig && args.command !== 'init' && args.command !== 'rules') {
+    if (args.rulesConfig) {
+      rulesetPath = resolve(args.rulesConfig);
+      if (!existsSync(rulesetPath)) {
+        console.error(`Error: Ruleset config file not found: ${rulesetPath}`);
+        process.exitCode = 2;
+        return;
+      }
+      try {
+        ruleset = loadRulesetConfig(rulesetPath);
+      } catch (err) {
+        console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+        process.exitCode = 2;
+        return;
+      }
+    } else {
+      const discovered = discoverRulesetConfigPath();
+      if (discovered) {
+        try {
+          rulesetPath = discovered;
+          ruleset = loadRulesetConfig(discovered);
+        } catch (err) {
+          console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+          process.exitCode = 2;
+          return;
+        }
+      }
+    }
+  }
+
   const auditOptions: AuditOptions = {
     maxTokens: args.maxTokens,
     maxToolTokens: args.maxToolTokens,
     failOn: args.failOn,
+    ruleset,
+    rulesetPath,
   };
 
   try {
+    if (args.command === 'init') {
+      const targetPath = resolve(args.output ?? args.positionals[0] ?? 'mcp-scope.config.json');
+      if (existsSync(targetPath) && !args.force) {
+        throw new Error(
+          `File "${targetPath}" already exists. Pass --force to overwrite it.`,
+        );
+      }
+      writeFileSync(targetPath, createStarterRulesetJson(), 'utf8');
+      console.log(`Created starter ruleset config at ${targetPath}`);
+      return;
+    }
+
     if (args.command === 'rules') {
       const rendered = formatRulesList(ALL_RULES, args.format, args.useColor);
       emitOutput(rendered, args.output);

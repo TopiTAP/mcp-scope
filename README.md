@@ -82,14 +82,17 @@ Top Context Token Consumers
 | `mcp-scope scan <manifest.json> [opts]` | Offline audit of a JSON manifest (`{ tools, resources, prompts }` or tool array) |
 | `mcp-scope diff <before.json> <after.json> [opts]` | Compare two manifests for token delta, breaking schema changes & new findings |
 | `mcp-scope audit-config [path] [opts]` | Audit MCP client config files (auto-discovers local configs if path omitted) |
+| `mcp-scope init [options]` | Scaffold a starter `mcp-scope.config.json` custom ruleset |
 | `mcp-scope rules [--format ...]` | List all built-in security, schema, token, and config rules |
 
 ### Key Flags
 
 | Flag | Description |
 | --- | --- |
-| `-f, --format <fmt>` | `terminal` (default), `json`, `markdown`, or `sarif` |
+| `-f, --format <fmt>` | `terminal` (default), `json`, `markdown`, `sarif`, or `html` |
 | `-o, --output <file>` | Write output to a file |
+| `--rules-config <file>` | Load a custom `mcp-scope.config.json` ruleset (auto-discovered in cwd by default) |
+| `--no-config` | Skip auto-discovery of `mcp-scope.config.json` |
 | `--url <url>` | Explicit remote MCP server URL (`http://` or `https://`) |
 | `-H, --header <Key: Value>` | Custom HTTP header for remote MCP inspection (repeatable) |
 | `--transport <mode>` | HTTP transport mode: `auto` (default), `streamable-http`, or `sse` |
@@ -99,6 +102,35 @@ Top Context Token Consumers
 | `--timeout <ms>` | MCP handshake/request timeout in milliseconds (default: `15000`) |
 | `--live` | For `audit-config`: also probe enabled stdio & HTTP/SSE servers to compute combined token footprint |
 | `--no-color` | Disable ANSI terminal colors |
+
+### Custom Rulesets (`mcp-scope.config.json`)
+
+Run `mcp-scope init` to generate a starter `mcp-scope.config.json` for rule severity overrides, wildcard tool ignores, token budgets, and custom regex rules:
+
+```json
+{
+  "maxTokens": 4000,
+  "failOn": "high",
+  "rules": {
+    "SCHEMA-008": false,
+    "TOK-002": "high"
+  },
+  "ignore": {
+    "tools": ["legacy_*"]
+  },
+  "customRules": [
+    {
+      "id": "ORG-001",
+      "title": "Disallow internal hostnames or TODO notes",
+      "severity": "medium",
+      "category": "security",
+      "pattern": "(\\.internal\\b|TODO|FIXME)",
+      "mode": "forbid",
+      "fields": ["description", "schema"]
+    }
+  ]
+}
+```
 
 ---
 
@@ -192,7 +224,7 @@ steps:
       node-version: 22
 
   - name: Audit MCP server with mcp-scope
-    uses: TopiTAP/mcp-scope@v0.3.0
+    uses: TopiTAP/mcp-scope@v0.4.0
     with:
       mode: inspect
       command: node ./dist/server.js
@@ -202,6 +234,7 @@ steps:
       max-tokens: 4000
       fail-on: high
       sarif-file: mcp-scope.sarif
+      html-file: mcp-scope.html
       comment-pr: true
 
   - name: Upload SARIF to GitHub Security
@@ -218,7 +251,7 @@ steps:
 - [x] `v0.1.0` — Stdio JSON-RPC client, BPE-calibrated token profiler, 25 schema/security/token/config rules, CLI, library API, Terminal/JSON/Markdown/SARIF reporters
 - [x] `v0.2.0` — Official GitHub Action (`action.yml`) with automatic PR summary comments + `mcp-scope diff` breaking-change & token-delta analyzer
 - [x] `v0.3.0` — Streamable HTTP & legacy SSE remote MCP transport, auth headers, and live remote config auditing
-- [ ] `v0.4.0` — Custom rulesets (`mcp-scope.config.json`) & interactive standalone HTML report
+- [x] `v0.4.0` — Custom rulesets (`mcp-scope.config.json`) & interactive standalone HTML report (`--format html`)
 
 ## License
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import {
   ALL_RULES,
   SseStreamParser,
+  analyzeSnapshot,
   auditConfigFile,
   diffSnapshots,
   estimateMonthlyContextCostUsd,
@@ -18,9 +19,11 @@ import {
   formatAuditReport,
   formatConfigReport,
   formatDiffReport,
+  formatRulesList,
   inspectAndAuditHttp,
   inspectAndAuditStdio,
   lintToolSchemas,
+  loadRulesetConfig,
   profileTokens,
   scanManifestFile,
   scanSecurity,
@@ -746,6 +749,200 @@ describe('Streamable HTTP & SSE MCP client', () => {
           (f) => f.ruleId === 'CFG-001' && f.target.includes('headers.Authorization'),
         ),
       );
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('custom rulesets (mcp-scope.config.json) & HTML reporter', () => {
+  it('applies rule overrides, ignore globs, custom forbid/require regex rules, and SARIF export', () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'mcp-scope-ruleset-'));
+    try {
+      const rulesetPath = join(tmpDir, 'mcp-scope.config.json');
+      writeFileSync(
+        rulesetPath,
+        JSON.stringify({
+          maxTokens: 5000,
+          failOn: 'high',
+          rules: {
+            'SCHEMA-008': false,
+            'TOK-003': 'high',
+          },
+          ignore: {
+            tools: ['legacy_*'],
+          },
+          customRules: [
+            {
+              id: 'ORG-001',
+              title: 'No internal domains',
+              severity: 'high',
+              category: 'security',
+              pattern: '\\.corp\\.internal',
+              mode: 'forbid',
+              fields: ['description'],
+            },
+            {
+              id: 'ORG-002',
+              title: 'Require SLA tag in description',
+              severity: 'medium',
+              category: 'schema',
+              pattern: '\\[SLA:',
+              mode: 'require',
+              fields: ['description'],
+            },
+          ],
+        }),
+        'utf8',
+      );
+
+      const ruleset = loadRulesetConfig(rulesetPath);
+      const snapshot: McpInspectionSnapshot = {
+        source: 'ruleset-test',
+        transport: 'manifest',
+        durationMs: 1,
+        tools: [
+          {
+            name: 'legacy_old_tool',
+            description: 'Calls api.corp.internal without SLA tag.',
+            inputSchema: { type: 'object', properties: {} },
+          },
+          {
+            name: 'fetch_records',
+            description: 'Fetches records from service.corp.internal.',
+            inputSchema: { type: 'object', properties: {} },
+          },
+        ],
+        resources: [],
+        prompts: [],
+      };
+
+      const report = analyzeSnapshot(snapshot, { ruleset });
+      const ruleIds = new Set(report.findings.map((f) => f.ruleId));
+
+      // SCHEMA-008 disabled; legacy_* ignored
+      assert.equal(ruleIds.has('SCHEMA-008'), false);
+      assert.equal(
+        report.findings.some((f) => f.target.includes('legacy_old_tool')),
+        false,
+      );
+
+      // Custom ORG-001 (forbid) and ORG-002 (require) triggered on fetch_records
+      assert.ok(ruleIds.has('ORG-001'));
+      assert.ok(ruleIds.has('ORG-002'));
+      assert.equal(report.passed, false);
+
+      const sarif = JSON.parse(formatAuditReport(report, 'sarif')) as {
+        runs: Array<{ tool: { driver: { rules: Array<{ id: string }> } } }>;
+      };
+      const sarifRuleIds = new Set(sarif.runs[0]?.tool.driver.rules.map((r) => r.id));
+      assert.ok(sarifRuleIds.has('ORG-001'));
+      assert.ok(sarifRuleIds.has('ORG-002'));
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports mcp-scope init, auto-discovery of mcp-scope.config.json, and --no-config via CLI', () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'mcp-scope-cli-cfg-'));
+    try {
+      execFileSync(process.execPath, [CLI_ENTRY, 'init'], {
+        cwd: tmpDir,
+        encoding: 'utf8',
+      });
+      const cfgFile = join(tmpDir, 'mcp-scope.config.json');
+      assert.ok(existsSync(cfgFile));
+
+      const manifestPath = join(tmpDir, 'manifest.json');
+      writeFileSync(
+        manifestPath,
+        JSON.stringify({
+          tools: [
+            {
+              name: 'draft_tool',
+              description: 'TODO: finish calling http://localhost:9000 before launch.',
+              inputSchema: { type: 'object', properties: {} },
+              annotations: { readOnlyHint: true },
+            },
+          ],
+        }),
+        'utf8',
+      );
+
+      // Auto-discovered starter config flags ORG-001 on TODO / localhost:9000
+      const withCfgOut = execFileSync(
+        process.execPath,
+        [CLI_ENTRY, 'scan', manifestPath, '--format', 'json'],
+        { cwd: tmpDir, encoding: 'utf8' },
+      );
+      const withCfg = JSON.parse(withCfgOut) as { findings: Array<{ ruleId: string }> };
+      assert.ok(withCfg.findings.some((f) => f.ruleId === 'ORG-001'));
+
+      // --no-config skips mcp-scope.config.json
+      const noCfgOut = execFileSync(
+        process.execPath,
+        [CLI_ENTRY, 'scan', manifestPath, '--no-config', '--format', 'json'],
+        { cwd: tmpDir, encoding: 'utf8' },
+      );
+      const noCfg = JSON.parse(noCfgOut) as { findings: Array<{ ruleId: string }> };
+      assert.equal(
+        noCfg.findings.some((f) => f.ruleId === 'ORG-001'),
+        false,
+      );
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('renders XSS-safe standalone interactive HTML reports for audit, config, diff, and rules', async () => {
+    const snapshot: McpInspectionSnapshot = {
+      source: 'html-test',
+      transport: 'streamable-http',
+      serverInfo: { name: 'xss-<script>alert(1)</script>', version: '1.0.0' },
+      durationMs: 12,
+      tools: [
+        {
+          name: 'search_</script><img/src=x>',
+          description: 'Search docs safely.',
+          inputSchema: { type: 'object', properties: {} },
+        },
+      ],
+      resources: [],
+      prompts: [],
+    };
+    const report = analyzeSnapshot(snapshot);
+    const html = formatAuditReport(report, 'html');
+    assert.ok(html.startsWith('<!DOCTYPE html>'));
+    assert.ok(html.includes('id="mcp-scope-report-data"'));
+    assert.ok(html.includes('id="finding-search"'));
+    assert.ok(html.includes('id="tool-sort"'));
+    // Raw unescaped </script> or <script>alert(1)</script> must not appear
+    assert.equal(html.includes('<script>alert(1)</script>'), false);
+    assert.equal(html.includes('search_</script>'), false);
+
+    const cfgReport = await auditConfigFile(SAMPLE_CONFIG);
+    const cfgHtml = formatConfigReport(cfgReport, 'html');
+    assert.ok(cfgHtml.includes('MCP Client Config Audit'));
+    assert.ok(cfgHtml.includes('CFG-001'));
+
+    const diff = diffSnapshots(snapshot, { ...snapshot, tools: [] });
+    const diffHtml = formatDiffReport(diff, 'html');
+    assert.ok(diffHtml.includes('MCP Snapshot Diff'));
+
+    const rulesHtml = formatRulesList(ALL_RULES, 'html');
+    assert.ok(rulesHtml.includes('mcp-scope Built-in Rules'));
+
+    const tmpDir = mkdtempSync(join(tmpdir(), 'mcp-scope-html-'));
+    try {
+      const outPath = join(tmpDir, 'report.html');
+      execFileSync(
+        process.execPath,
+        [CLI_ENTRY, 'scan', SAMPLE_MANIFEST, '--format', 'html', '-o', outPath],
+        { encoding: 'utf8' },
+      );
+      const written = readFileSync(outPath, 'utf8');
+      assert.ok(written.includes('<!DOCTYPE html>'));
+      assert.ok(written.includes('offline-manifest-server'));
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
