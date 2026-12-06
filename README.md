@@ -83,6 +83,7 @@ Top Context Token Consumers
 | `mcp-scope diff <before.json> <after.json> [opts]` | Compare two manifests for token delta, breaking schema changes & new findings |
 | `mcp-scope audit-config [path] [opts]` | Audit MCP client config files (auto-discovers local configs if path omitted) |
 | `mcp-scope init [options]` | Scaffold a starter `mcp-scope.config.json` custom ruleset |
+| `mcp-scope mcp` | Run `mcp-scope` as a stdio MCP server (for Claude Code / Desktop / Cursor) |
 | `mcp-scope rules [--format ...]` | List all built-in security, schema, token, and config rules |
 
 ### Key Flags
@@ -179,6 +180,21 @@ Run `mcp-scope init` to generate a starter `mcp-scope.config.json` for rule seve
 
 ---
 
+### Use `mcp-scope` Inside Claude Code / Claude Desktop / Cursor
+
+Add `mcp-scope` as an MCP server so your AI assistant can audit configs, manifests, and live servers directly:
+
+```json
+{
+  "mcpServers": {
+    "mcp-scope": {
+      "command": "npx",
+      "args": ["-y", "@ha282504/mcp-scope@0.5.0", "mcp"]
+    }
+  }
+}
+```
+
 ## Programmatic API
 
 ```ts
@@ -224,7 +240,7 @@ steps:
       node-version: 22
 
   - name: Audit MCP server with mcp-scope
-    uses: TopiTAP/mcp-scope@v0.4.0
+    uses: TopiTAP/mcp-scope@v0.5.0
     with:
       mode: inspect
       command: node ./dist/server.js
@@ -252,6 +268,7 @@ steps:
 - [x] `v0.2.0` — Official GitHub Action (`action.yml`) with automatic PR summary comments + `mcp-scope diff` breaking-change & token-delta analyzer
 - [x] `v0.3.0` — Streamable HTTP & legacy SSE remote MCP transport, auth headers, and live remote config auditing
 - [x] `v0.4.0` — Custom rulesets (`mcp-scope.config.json`) & interactive standalone HTML report (`--format html`)
+- [x] `v0.5.0` — Built-in stdio MCP server mode (`mcp-scope mcp`), CI self-audit dogfooding, and ready-to-use examples
 
 ## License
 

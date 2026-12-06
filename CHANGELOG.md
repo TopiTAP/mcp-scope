@@ -5,6 +5,13 @@ All notable changes to `mcp-scope` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-06
+
+### Added
+- **Built-in MCP Server Mode (`mcp-scope mcp`):** Run `mcp-scope` itself as a zero-dependency stdio MCP server exposing 4 read-only tools (`audit_mcp_config`, `inspect_mcp_server`, `scan_mcp_manifest`, `list_mcp_scope_rules`) for Claude Code, Claude Desktop, and Cursor. Passes its own `mcp-scope` self-inspection with Grade A and zero findings.
+- **CI Self-Audit & Examples:** Added `.github/workflows/self-audit.yml` (dogfooding `mcp-scope` in CI with HTML report artifacts) plus copy-paste templates in `examples/mcp-scope.config.json` and `examples/github-action.yml`.
+- **Official MCP Registry Metadata:** Added `"mcpName": "io.github.TopiTAP/mcp-scope"` to `package.json`.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added
