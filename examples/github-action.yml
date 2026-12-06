@@ -1,0 +1,48 @@
+name: MCP Server Audit
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+
+jobs:
+  mcp-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build your MCP server
+        run: npm ci && npm run build
+
+      - name: Audit MCP server with mcp-scope
+        uses: TopiTAP/mcp-scope@v0.5.0
+        with:
+          mode: inspect
+          command: node ./dist/server.js
+          max-tokens: 4000
+          fail-on: high
+          sarif-file: mcp-scope.sarif
+          html-file: mcp-scope-report.html
+          comment-pr: true
+
+      - name: Upload SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: mcp-scope.sarif
+
+      - name: Upload HTML Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcp-scope-html-report
+          path: mcp-scope-report.html

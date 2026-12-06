@@ -1,0 +1,27 @@
+{
+  "maxTokens": 4000,
+  "maxToolTokens": 500,
+  "failOn": "high",
+  "rules": {
+    "SCHEMA-008": "low",
+    "TOK-003": true
+  },
+  "ignore": {
+    "rules": [],
+    "tools": ["legacy_*"],
+    "targets": []
+  },
+  "customRules": [
+    {
+      "id": "ORG-001",
+      "title": "Disallow internal hostnames or TODO notes in tool metadata",
+      "severity": "medium",
+      "category": "security",
+      "pattern": "(\\.internal\\b|localhost:\\d+|TODO|FIXME)",
+      "flags": "i",
+      "mode": "forbid",
+      "fields": ["description", "schema"],
+      "suggestion": "Remove internal hostnames and draft TODO notes before publishing MCP tools."
+    }
+  ]
+}

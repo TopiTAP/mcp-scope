@@ -1,0 +1,36 @@
+name: Self Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  self-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dev dependencies & build
+        run: |
+          npm ci
+          npm run build
+
+      - name: Self-inspect mcp-scope MCP server
+        run: |
+          node dist/cli.js inspect --no-config --max-tokens 1500 --fail-on low --format html -o mcp-scope-self-audit.html -- node dist/cli.js mcp
+          node dist/cli.js inspect --no-config --max-tokens 1500 --fail-on low --format markdown -- node dist/cli.js mcp >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload HTML Audit Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcp-scope-self-audit-report
+          path: mcp-scope-self-audit.html
