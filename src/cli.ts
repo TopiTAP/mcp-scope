@@ -18,6 +18,7 @@ import {
   loadManifestSnapshot,
   loadRulesetConfig,
   scanManifestFile,
+  startMcpScopeServer,
   type AuditOptions,
   type HttpTransportMode,
   type McpScopeRulesetConfig,
@@ -39,6 +40,7 @@ USAGE:
   mcp-scope diff <before.json> <after.json> [options]
   mcp-scope audit-config [config-path] [options]
   mcp-scope init [options]
+  mcp-scope mcp
   mcp-scope rules [--format terminal|json|markdown|html]
 
 COMMANDS:
@@ -47,6 +49,7 @@ COMMANDS:
   diff           Compare two MCP manifests for token delta, breaking schema changes & new findings
   audit-config   Audit claude_desktop_config.json, .mcp.json, Cursor or VS Code MCP configs
   init           Create a starter mcp-scope.config.json ruleset in the current directory
+  mcp            Run mcp-scope itself as a stdio MCP server (for Claude Code / Cursor / Desktop)
   rules          List all built-in security, schema, token, and config rules
 
 OPTIONS:
@@ -256,7 +259,7 @@ async function main(): Promise<void> {
 
   let ruleset: McpScopeRulesetConfig | undefined;
   let rulesetPath: string | undefined;
-  if (!args.noConfig && args.command !== 'init' && args.command !== 'rules') {
+  if (!args.noConfig && args.command !== 'init' && args.command !== 'rules' && args.command !== 'mcp') {
     if (args.rulesConfig) {
       rulesetPath = resolve(args.rulesConfig);
       if (!existsSync(rulesetPath)) {
@@ -304,6 +307,11 @@ async function main(): Promise<void> {
       }
       writeFileSync(targetPath, createStarterRulesetJson(), 'utf8');
       console.log(`Created starter ruleset config at ${targetPath}`);
+      return;
+    }
+
+    if (args.command === 'mcp') {
+      await startMcpScopeServer();
       return;
     }
 

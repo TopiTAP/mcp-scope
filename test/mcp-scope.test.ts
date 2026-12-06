@@ -948,3 +948,90 @@ describe('custom rulesets (mcp-scope.config.json) & HTML reporter', () => {
     }
   });
 });
+
+describe('mcp-scope built-in MCP server mode (mcp-scope mcp)', () => {
+  it('passes mcp-scope self-inspection with Grade A and zero findings', async () => {
+    const report = await inspectAndAuditStdio(
+      { command: process.execPath, args: [CLI_ENTRY, 'mcp'], timeoutMs: 5000 },
+      { maxTokens: 2000, failOn: 'low' },
+    );
+    assert.equal(report.serverInfo?.name, 'mcp-scope');
+    assert.equal(report.counts.tools, 4);
+    assert.equal(report.findings.length, 0);
+    assert.equal(report.grade, 'A');
+    assert.equal(report.passed, true);
+  });
+
+  it('executes scan_mcp_manifest and list_mcp_scope_rules over JSON-RPC stdio', async () => {
+    const { spawn } = await import('node:child_process');
+    const proc = spawn(process.execPath, [CLI_ENTRY, 'mcp'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const responses: Array<{ id?: number; result?: Record<string, unknown> }> = [];
+    let buf = '';
+    const donePromise = new Promise<void>((resolveDone, rejectDone) => {
+      const timer = setTimeout(() => rejectDone(new Error('MCP server test timed out')), 5000);
+      proc.stdout.on('data', (chunk: Buffer) => {
+        buf += chunk.toString('utf8');
+        const lines = buf.split('\n');
+        buf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          responses.push(JSON.parse(line) as { id?: number; result?: Record<string, unknown> });
+          if (responses.length >= 3) {
+            clearTimeout(timer);
+            resolveDone();
+          }
+        }
+      });
+    });
+
+    proc.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } },
+      })}\n`,
+    );
+    proc.stdin.write(
+      `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} })}\n`,
+    );
+    proc.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'scan_mcp_manifest', arguments: { manifestPath: SAMPLE_MANIFEST } },
+      })}\n`,
+    );
+    proc.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'list_mcp_scope_rules', arguments: {} },
+      })}\n`,
+    );
+
+    try {
+      await donePromise;
+      const scanRes = responses.find((r) => r.id === 2)?.result as {
+        content?: Array<{ text: string }>;
+        isError?: boolean;
+      };
+      assert.equal(scanRes?.isError, undefined);
+      assert.ok(scanRes?.content?.[0]?.text.includes('## mcp-scope Audit Report'));
+
+      const rulesRes = responses.find((r) => r.id === 3)?.result as {
+        content?: Array<{ text: string }>;
+      };
+      const parsedRules = JSON.parse(rulesRes?.content?.[0]?.text ?? '[]') as unknown[];
+      assert.equal(parsedRules.length, ALL_RULES.length);
+    } finally {
+      proc.stdin.end();
+      proc.kill();
+    }
+  });
+});

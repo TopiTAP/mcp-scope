@@ -61,6 +61,10 @@ export {
 } from './config/config-auditor.js';
 export { formatAuditReport, formatConfigReport, formatDiffReport, formatRulesList } from './reporters/index.js';
 export {
+  MCP_SCOPE_SERVER_TOOLS,
+  startMcpScopeServer,
+} from './mcp-server.js';
+export {
   DEFAULT_RULESET_FILENAMES,
   applyRulesetPolicy,
   createStarterRulesetJson,
