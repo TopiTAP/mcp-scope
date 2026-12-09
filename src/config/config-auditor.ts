@@ -128,27 +128,41 @@ function isLocalhostUrl(rawUrl: string): boolean {
   }
 }
 
-export function discoverMcpConfigPaths(cwd = process.cwd()): string[] {
-  const home = homedir();
+export function discoverMcpConfigPaths(cwd = process.cwd(), homeDir = homedir()): string[] {
   const candidates = [
     join(cwd, '.mcp.json'),
     join(cwd, '.vscode', 'mcp.json'),
     join(cwd, '.cursor', 'mcp.json'),
-    join(home, '.cursor', 'mcp.json'),
-    join(home, '.claude.json'),
+    join(homeDir, '.cursor', 'mcp.json'),
+    join(homeDir, '.claude.json'),
   ];
 
   if (process.platform === 'win32' && process.env.APPDATA) {
     candidates.push(join(process.env.APPDATA, 'Claude', 'claude_desktop_config.json'));
   } else if (process.platform === 'darwin') {
     candidates.push(
-      join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'),
+      join(homeDir, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'),
     );
   } else {
-    candidates.push(join(home, '.config', 'Claude', 'claude_desktop_config.json'));
+    candidates.push(join(homeDir, '.config', 'Claude', 'claude_desktop_config.json'));
   }
 
   return candidates.filter((p) => existsSync(p));
+}
+
+export function identifyMcpConfigClient(
+  configPath: string,
+  cwd = process.cwd(),
+  homeDir = homedir(),
+): string {
+  const abs = resolve(configPath);
+  if (abs === resolve(cwd, '.mcp.json')) return 'Claude Code (project .mcp.json)';
+  if (abs === resolve(cwd, '.vscode', 'mcp.json')) return 'VS Code (.vscode/mcp.json)';
+  if (abs === resolve(cwd, '.cursor', 'mcp.json')) return 'Cursor (project .cursor/mcp.json)';
+  if (abs === resolve(homeDir, '.cursor', 'mcp.json')) return 'Cursor (global ~/.cursor/mcp.json)';
+  if (abs === resolve(homeDir, '.claude.json')) return 'Claude Code (~/.claude.json)';
+  if (abs.toLowerCase().endsWith('claude_desktop_config.json')) return 'Claude Desktop';
+  return 'MCP Config';
 }
 
 export interface AuditConfigOptions extends AuditOptions {

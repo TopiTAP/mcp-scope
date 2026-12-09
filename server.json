@@ -1,0 +1,27 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.TopiTAP/mcp-scope",
+  "title": "mcp-scope",
+  "description": "Zero-dependency MCP server auditor, context token profiler, schema linter, and tool-poisoning security scanner.",
+  "version": "0.6.0",
+  "repository": {
+    "url": "https://github.com/TopiTAP/mcp-scope",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@ha282504/mcp-scope",
+      "version": "0.6.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

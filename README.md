@@ -38,10 +38,13 @@ npx @ha282504/mcp-scope inspect https://mcp.example.com/mcp -H "Authorization: B
 # 3. Enforce a token budget and fail CI on high/critical findings
 npx @ha282504/mcp-scope inspect --max-tokens 3000 --fail-on high -- npx -y @modelcontextprotocol/server-memory
 
-# 4. Audit your local MCP config (Claude Desktop, .mcp.json, Cursor, VS Code)
+# 4. One-command local environment & multi-client MCP health check
+npx @ha282504/mcp-scope doctor --live
+
+# 5. Audit a specific MCP config (Claude Desktop, .mcp.json, Cursor, VS Code)
 npx @ha282504/mcp-scope audit-config ./claude_desktop_config.json --live
 
-# 5. Offline scan of an exported tools/list JSON manifest (fast CI)
+# 6. Offline scan of an exported tools/list JSON manifest (fast CI)
 npx @ha282504/mcp-scope scan ./tools-manifest.json --format sarif -o mcp-scope.sarif
 ```
 
@@ -82,6 +85,7 @@ Top Context Token Consumers
 | `mcp-scope scan <manifest.json> [opts]` | Offline audit of a JSON manifest (`{ tools, resources, prompts }` or tool array) |
 | `mcp-scope diff <before.json> <after.json> [opts]` | Compare two manifests for token delta, breaking schema changes & new findings |
 | `mcp-scope audit-config [path] [opts]` | Audit MCP client config files (auto-discovers local configs if path omitted) |
+| `mcp-scope doctor [paths...] [opts]` | One-command environment & multi-config MCP health check + prioritized fix checklist |
 | `mcp-scope init [options]` | Scaffold a starter `mcp-scope.config.json` custom ruleset |
 | `mcp-scope mcp` | Run `mcp-scope` as a stdio MCP server (for Claude Code / Desktop / Cursor) |
 | `mcp-scope rules [--format ...]` | List all built-in security, schema, token, and config rules |
@@ -180,16 +184,28 @@ Run `mcp-scope init` to generate a starter `mcp-scope.config.json` for rule seve
 
 ---
 
+### `mcp-scope doctor`
+
+Run a single command to verify your local Node.js / `npm` / `npx` toolchain, auto-discover all Claude Desktop, Claude Code, Cursor, and VS Code MCP configs, audit them (optionally probing live servers with `--live`), and print a prioritized fix checklist:
+
+```bash
+# Static check across all discovered local MCP configs
+npx @ha282504/mcp-scope doctor
+
+# Probe all enabled servers live and generate an interactive HTML report
+npx @ha282504/mcp-scope doctor --live --format html -o doctor-report.html
+```
+
 ### Use `mcp-scope` Inside Claude Code / Claude Desktop / Cursor
 
-Add `mcp-scope` as an MCP server so your AI assistant can audit configs, manifests, and live servers directly:
+Add `mcp-scope` as an MCP server (`io.github.TopiTAP/mcp-scope` in `server.json`) so your AI assistant can audit configs, manifests, and live servers directly:
 
 ```json
 {
   "mcpServers": {
     "mcp-scope": {
       "command": "npx",
-      "args": ["-y", "@ha282504/mcp-scope@0.5.0", "mcp"]
+      "args": ["-y", "@ha282504/mcp-scope@0.6.0", "mcp"]
     }
   }
 }
@@ -240,7 +256,7 @@ steps:
       node-version: 22
 
   - name: Audit MCP server with mcp-scope
-    uses: TopiTAP/mcp-scope@v0.5.0
+    uses: TopiTAP/mcp-scope@v0.6.0
     with:
       mode: inspect
       command: node ./dist/server.js
@@ -269,6 +285,7 @@ steps:
 - [x] `v0.3.0` — Streamable HTTP & legacy SSE remote MCP transport, auth headers, and live remote config auditing
 - [x] `v0.4.0` — Custom rulesets (`mcp-scope.config.json`) & interactive standalone HTML report (`--format html`)
 - [x] `v0.5.0` — Built-in stdio MCP server mode (`mcp-scope mcp`), CI self-audit dogfooding, and ready-to-use examples
+- [x] `v0.6.0` — `mcp-scope doctor` environment & multi-config health check + `server.json` Official MCP Registry manifest
 
 ## License
 

@@ -12,11 +12,13 @@ import {
   formatAuditReport,
   formatConfigReport,
   formatDiffReport,
+  formatDoctorReport,
   formatRulesList,
   inspectAndAuditHttp,
   inspectAndAuditStdio,
   loadManifestSnapshot,
   loadRulesetConfig,
+  runDoctor,
   scanManifestFile,
   startMcpScopeServer,
   type AuditOptions,
@@ -39,6 +41,7 @@ USAGE:
   mcp-scope scan <manifest.json> [options]
   mcp-scope diff <before.json> <after.json> [options]
   mcp-scope audit-config [config-path] [options]
+  mcp-scope doctor [config-paths...] [options]
   mcp-scope init [options]
   mcp-scope mcp
   mcp-scope rules [--format terminal|json|markdown|html]
@@ -48,6 +51,7 @@ COMMANDS:
   scan           Audit an offline MCP tools/list JSON manifest (no live server required)
   diff           Compare two MCP manifests for token delta, breaking schema changes & new findings
   audit-config   Audit claude_desktop_config.json, .mcp.json, Cursor or VS Code MCP configs
+  doctor         One-command local environment & MCP health check across all discovered configs
   init           Create a starter mcp-scope.config.json ruleset in the current directory
   mcp            Run mcp-scope itself as a stdio MCP server (for Claude Code / Cursor / Desktop)
   rules          List all built-in security, schema, token, and config rules
@@ -65,7 +69,7 @@ OPTIONS:
   --max-tool-tokens <n>     Warn on any single tool exceeding <n> tokens (default: 500)
   --fail-on <severity>      Exit code 1 on findings >= severity: critical | high | medium | low
   --timeout <ms>            MCP handshake/request timeout in ms (default: 15000)
-  --live                    (audit-config) Also probe configured stdio & HTTP/SSE MCP servers
+  --live                    (audit-config / doctor) Also probe configured stdio & HTTP/SSE MCP servers
   --no-color                Disable ANSI colors in terminal output
   -v, --version             Print mcp-scope version
   -h, --help                Show this help message
@@ -77,6 +81,7 @@ EXAMPLES:
   mcp-scope inspect --format html -o report.html -- node ./dist/mcp-server.js
   mcp-scope scan ./tools-manifest.json --format sarif -o mcp-scope.sarif
   mcp-scope audit-config ./claude_desktop_config.json --live --format html -o audit.html
+  mcp-scope doctor --live
 `);
 }
 
@@ -412,6 +417,18 @@ async function main(): Promise<void> {
       });
       emitOutput(formatConfigReport(report, args.format, args.useColor), args.output);
       if (!report.passed) process.exitCode = 1;
+      return;
+    }
+
+    if (args.command === 'doctor') {
+      const report = await runDoctor({
+        ...auditOptions,
+        configPaths: args.positionals.length > 0 ? args.positionals : undefined,
+        live: args.live,
+        timeoutMs: args.timeoutMs,
+      });
+      emitOutput(formatDoctorReport(report, args.format, args.useColor), args.output);
+      if (!report.summary.passed) process.exitCode = 1;
       return;
     }
 

@@ -1,4 +1,5 @@
 import type { SnapshotDiffReport } from '../diff.js';
+import type { DoctorReport } from '../doctor.js';
 import type {
   AuditReport,
   ConfigAuditReport,
@@ -9,6 +10,7 @@ import {
   formatHtmlAuditReport,
   formatHtmlConfigReport,
   formatHtmlDiffReport,
+  formatHtmlDoctorReport,
   formatHtmlRules,
 } from './html.js';
 import { formatJsonReport } from './json.js';
@@ -16,6 +18,7 @@ import {
   formatMarkdownAuditReport,
   formatMarkdownConfigReport,
   formatMarkdownDiffReport,
+  formatMarkdownDoctorReport,
   formatMarkdownRules,
 } from './markdown.js';
 import { formatSarifAuditReport, formatSarifConfigReport } from './sarif.js';
@@ -23,6 +26,7 @@ import {
   formatTerminalAuditReport,
   formatTerminalConfigReport,
   formatTerminalDiffReport,
+  formatTerminalDoctorReport,
   formatTerminalRules,
 } from './terminal.js';
 
@@ -97,5 +101,22 @@ export function formatDiffReport(
       return formatHtmlDiffReport(report);
     default:
       return formatTerminalDiffReport(report, useColor);
+  }
+}
+
+export function formatDoctorReport(
+  report: DoctorReport,
+  format: OutputFormat,
+  useColor = true,
+): string {
+  switch (format) {
+    case 'json':
+      return formatJsonReport(report);
+    case 'markdown':
+      return formatMarkdownDoctorReport(report);
+    case 'html':
+      return formatHtmlDoctorReport(report);
+    default:
+      return formatTerminalDoctorReport(report, useColor);
   }
 }

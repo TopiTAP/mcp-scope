@@ -1,4 +1,5 @@
 import type { SnapshotDiffReport } from '../diff.js';
+import type { DoctorReport } from '../doctor.js';
 import { estimateMonthlyContextCostUsd } from '../tokens.js';
 import type {
   AuditReport,
@@ -739,5 +740,130 @@ export function formatHtmlRules(rules: RuleDefinition[]): string {
     bodyHtml,
     reportData: rules,
     downloadName: 'mcp-scope-rules.json',
+  });
+}
+
+export function formatHtmlDoctorReport(report: DoctorReport): string {
+  const s = report.summary;
+  const envRows = report.environment
+    .map(
+      (c) => `
+      <tr>
+        <td><strong>${escapeHtml(c.name)}</strong></td>
+        <td><span class="sev-pill ${c.status === 'pass' ? 'sev-info' : c.status === 'warn' ? 'sev-medium' : 'sev-critical'}">${escapeHtml(c.status.toUpperCase())}</span></td>
+        <td>${escapeHtml(c.detail)}</td>
+      </tr>`,
+    )
+    .join('');
+
+  const configRows =
+    report.configs.length === 0
+      ? `<tr><td colspan="5" class="empty-state">No local MCP configs discovered.</td></tr>`
+      : report.configs
+          .map((cfg) => {
+            if (cfg.error) {
+              return `
+          <tr>
+            <td><strong>${escapeHtml(cfg.client)}</strong></td>
+            <td><code>${escapeHtml(cfg.configPath)}</code></td>
+            <td><span class="sev-pill sev-critical">ERROR</span></td>
+            <td class="num">-</td>
+            <td>${escapeHtml(cfg.error)}</td>
+          </tr>`;
+            }
+            const r = cfg.report!;
+            return `
+          <tr>
+            <td><strong>${escapeHtml(cfg.client)}</strong></td>
+            <td><code>${escapeHtml(cfg.configPath)}</code></td>
+            <td><span class="grade-pill ${gradeBadgeClass(r.grade)}">${r.score}/100 (${escapeHtml(r.grade)})</span></td>
+            <td class="num">${r.servers.length}</td>
+            <td class="num">${r.totalLiveTokens > 0 ? `~${r.totalLiveTokens.toLocaleString()} tok` : '-'}</td>
+          </tr>`;
+          })
+          .join('');
+
+  const checklistHtml =
+    report.checklist.length === 0
+      ? `<div class="empty-state">All checks passed! Your local MCP environment is healthy.</div>`
+      : report.checklist
+          .map(
+            (item, idx) => `
+        <article class="finding-card sev-${escapeHtml(item.priority)}">
+          <div class="finding-head">
+            <strong>#${idx + 1}</strong>
+            <span class="sev-pill sev-${escapeHtml(item.priority)}">${escapeHtml(item.priority.toUpperCase())}</span>
+            <code class="rule-id">${escapeHtml(item.ruleId)}</code>
+            <span class="cat-pill">${escapeHtml(item.source)}</span>
+            ${item.target ? `<code class="target-code">${escapeHtml(item.target)}</code>` : ''}
+          </div>
+          <p class="finding-msg">${escapeHtml(item.action)}</p>
+        </article>`,
+          )
+          .join('');
+
+  const bodyHtml = `
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Overall Score</div>
+        <div class="kpi-value">${s.overallScore}/100</div>
+        <div class="kpi-sub">Grade ${escapeHtml(s.overallGrade)} &middot; ${report.durationMs}ms</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Configs &amp; Servers</div>
+        <div class="kpi-value">${s.configsFound} configs</div>
+        <div class="kpi-sub">${s.totalServers} servers (${s.enabledServers} enabled)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Live Token Footprint</div>
+        <div class="kpi-value">${report.live ? `~${s.totalLiveTokens.toLocaleString()} tok` : 'Static'}</div>
+        <div class="kpi-sub">${report.live ? `~$${s.estimatedMonthlyCostUsd.toFixed(2)}/mo @ 100 turns/day` : 'Pass --live to probe servers'}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Fix Checklist</div>
+        <div class="kpi-value">${report.checklist.length}</div>
+        <div class="kpi-sub">${s.severityCounts.critical} crit &middot; ${s.severityCounts.high} high &middot; ${s.severityCounts.medium} med</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header"><h2>Environment Checks</h2></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Check</th><th>Status</th><th>Detail</th></tr></thead>
+          <tbody>${envRows}</tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header"><h2>Discovered MCP Configs (${report.configs.length})</h2></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Client</th><th>Path</th><th>Score</th><th>Servers</th><th>Live Tokens</th></tr></thead>
+          <tbody>${configRows}</tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header"><h2>Actionable Fix Checklist (${report.checklist.length})</h2></div>
+      <div class="findings-list">${checklistHtml}</div>
+    </section>
+  `;
+
+  return renderHtmlShell({
+    pageTitle: 'mcp-scope Doctor Report',
+    heading: 'mcp-scope Environment & MCP Doctor',
+    subtitle: `${s.configsFound} config(s) discovered in ${report.cwd}`,
+    score: s.overallScore,
+    grade: s.overallGrade,
+    version: report.toolVersion,
+    timestamp: report.timestamp,
+    statusPassed: s.passed,
+    statusLabel: s.passed ? 'PASSED' : `FAILED (${s.failureReasons.join('; ')})`,
+    bodyHtml,
+    reportData: report,
+    downloadName: 'mcp-scope-doctor-report.json',
   });
 }

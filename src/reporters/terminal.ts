@@ -1,4 +1,5 @@
 import type { SnapshotDiffReport } from '../diff.js';
+import type { DoctorReport } from '../doctor.js';
 import { estimateMonthlyContextCostUsd } from '../tokens.js';
 import type {
   AuditReport,
@@ -296,6 +297,109 @@ export function formatTerminalDiffReport(report: SnapshotDiffReport, useColor = 
   } else {
     lines.push(
       paint(`  STATUS: FAILED (${report.failureReasons.join('; ')})`, `${ANSI.bold}${ANSI.red}`, useColor),
+    );
+  }
+  lines.push('');
+  return lines.join('\n');
+}
+
+export function formatTerminalDoctorReport(report: DoctorReport, useColor = true): string {
+  const lines: string[] = [];
+  lines.push('');
+  lines.push(
+    `${paint('mcp-scope', `${ANSI.bold}${ANSI.cyan}`, useColor)} ${paint(`v${report.toolVersion}`, ANSI.dim, useColor)}  ${paint('|', ANSI.dim, useColor)}  ${paint('Environment & MCP Doctor', ANSI.bold, useColor)}`,
+  );
+  lines.push(paint('-'.repeat(72), ANSI.dim, useColor));
+
+  lines.push(paint('Environment Checks', `${ANSI.bold}${ANSI.white}`, useColor));
+  for (const check of report.environment) {
+    const badge =
+      check.status === 'pass'
+        ? paint('PASS', ANSI.green, useColor)
+        : check.status === 'warn'
+          ? paint('WARN', ANSI.yellow, useColor)
+          : paint('FAIL', ANSI.red, useColor);
+    lines.push(`  [${badge}] ${check.name.padEnd(18)} ${check.detail}`);
+  }
+
+  lines.push('');
+  lines.push(paint(`Discovered MCP Configs (${report.configs.length})`, `${ANSI.bold}${ANSI.white}`, useColor));
+  lines.push(paint('-'.repeat(72), ANSI.dim, useColor));
+  if (report.configs.length === 0) {
+    lines.push(
+      paint(
+        '  No local MCP config files found (.mcp.json, .vscode/mcp.json, .cursor/mcp.json, ~/.claude.json, Claude Desktop).',
+        ANSI.dim,
+        useColor,
+      ),
+    );
+  } else {
+    for (const cfg of report.configs) {
+      if (cfg.error) {
+        lines.push(`  ${paint('ERR', ANSI.red, useColor)}  ${paint(cfg.client, ANSI.bold, useColor)}  ${paint(cfg.configPath, ANSI.dim, useColor)}`);
+        lines.push(`       ${paint(cfg.error, ANSI.red, useColor)}`);
+        continue;
+      }
+      const r = cfg.report!;
+      const tokenPart = r.totalLiveTokens > 0 ? `  ~${r.totalLiveTokens.toLocaleString()} tok` : '';
+      lines.push(
+        `  ${paint(`${r.score}/100 (${r.grade})`, gradeColor(r.grade), useColor)}  ${paint(cfg.client, ANSI.bold, useColor)}  (${r.servers.length} servers${tokenPart})`,
+      );
+      lines.push(`       ${paint(cfg.configPath, ANSI.dim, useColor)}`);
+      for (const srv of r.servers) {
+        const state = srv.disabled
+          ? paint('disabled', ANSI.dim, useColor)
+          : srv.liveError
+            ? paint(`error: ${srv.liveError}`, ANSI.red, useColor)
+            : srv.liveReport
+              ? paint(`${srv.liveReport.counts.tools} tools, ~${srv.liveReport.tokens.totalTokens} tok (${srv.liveReport.grade})`, ANSI.green, useColor)
+              : paint(srv.transport, ANSI.cyan, useColor);
+        lines.push(`         - ${srv.name}: ${state}`);
+      }
+    }
+  }
+
+  lines.push('');
+  lines.push(paint('Unified Summary', `${ANSI.bold}${ANSI.white}`, useColor));
+  lines.push(paint('-'.repeat(72), ANSI.dim, useColor));
+  const s = report.summary;
+  lines.push(
+    `  Health Score : ${paint(`${s.overallScore}/100 (Grade ${s.overallGrade})`, gradeColor(s.overallGrade), useColor)}    Duration: ${report.durationMs}ms`,
+  );
+  lines.push(
+    `  Configs      : ${s.configsFound} discovered (${s.configErrors} error(s)), ${s.totalServers} servers (${s.enabledServers} enabled, ${s.disabledServers} disabled)`,
+  );
+  if (report.live) {
+    lines.push(
+      `  Live Footprint: ~${s.totalLiveTokens.toLocaleString()} tokens/turn (~$${s.estimatedMonthlyCostUsd.toFixed(2)}/mo @ 100 turns/day, ${s.liveProbedServers} probed, ${s.liveFailedServers} failed)`,
+    );
+  }
+  lines.push(
+    `  Findings     : ${s.severityCounts.critical} critical, ${s.severityCounts.high} high, ${s.severityCounts.medium} medium, ${s.severityCounts.low} low`,
+  );
+
+  lines.push('');
+  lines.push(paint(`Fix Checklist (${report.checklist.length})`, `${ANSI.bold}${ANSI.white}`, useColor));
+  lines.push(paint('-'.repeat(72), ANSI.dim, useColor));
+  if (report.checklist.length === 0) {
+    lines.push(paint('  All checks passed! Your local MCP environment is healthy.', ANSI.green, useColor));
+  } else {
+    report.checklist.forEach((item, idx) => {
+      const targetStr = item.target ? ` (${item.target})` : '';
+      lines.push(
+        `  ${idx + 1}. ${severityBadge(item.priority, useColor)} ${paint(item.ruleId, ANSI.bold, useColor)} ${paint(`${item.source}${targetStr}`, ANSI.dim, useColor)}`,
+      );
+      lines.push(`     ${item.action}`);
+    });
+  }
+
+  lines.push('');
+  lines.push(paint('-'.repeat(72), ANSI.dim, useColor));
+  if (s.passed) {
+    lines.push(paint('  STATUS: PASSED', `${ANSI.bold}${ANSI.green}`, useColor));
+  } else {
+    lines.push(
+      paint(`  STATUS: FAILED (${s.failureReasons.join('; ')})`, `${ANSI.bold}${ANSI.red}`, useColor),
     );
   }
   lines.push('');

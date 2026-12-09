@@ -5,6 +5,16 @@ All notable changes to `mcp-scope` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-09
+
+### Added
+- **Environment & Multi-Config Health Check (`mcp-scope doctor`):**
+  - Checks Node.js (`>= 20`), `npm`, `npx`, and project ruleset (`mcp-scope.config.json`) availability.
+  - Auto-discovers and audits all local Claude Desktop, Claude Code (`.mcp.json`, `~/.claude.json`), Cursor, and VS Code MCP configuration files in one command.
+  - Supports `--live` server probing, combined `--max-tokens` budget gating, `--fail-on` severity gates, and `terminal` / `json` / `markdown` / `html` outputs with a prioritized fix checklist.
+- **Official MCP Registry Manifest (`server.json`):**
+  - Added `server.json` (`https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`) for `io.github.TopiTAP/mcp-scope` (`@ha282504/mcp-scope` `mcp` stdio transport) so `mcp-scope` can be published to `registry.modelcontextprotocol.io` and indexed by Glama, PulseMCP, and Smithery.
+
 ## [0.5.0] - 2026-12-06
 
 ### Added

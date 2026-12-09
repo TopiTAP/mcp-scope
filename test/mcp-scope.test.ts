@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -13,18 +13,22 @@ import {
   analyzeSnapshot,
   auditConfigFile,
   diffSnapshots,
+  discoverMcpConfigPaths,
   estimateMonthlyContextCostUsd,
   estimateTokens,
   estimateToolTokens,
   formatAuditReport,
   formatConfigReport,
   formatDiffReport,
+  formatDoctorReport,
   formatRulesList,
+  identifyMcpConfigClient,
   inspectAndAuditHttp,
   inspectAndAuditStdio,
   lintToolSchemas,
   loadRulesetConfig,
   profileTokens,
+  runDoctor,
   scanManifestFile,
   scanSecurity,
   type McpInspectionSnapshot,
@@ -1033,5 +1037,183 @@ describe('mcp-scope built-in MCP server mode (mcp-scope mcp)', () => {
       proc.stdin.end();
       proc.kill();
     }
+  });
+});
+
+describe('mcp-scope doctor & Official MCP Registry readiness', () => {
+  it('auto-discovers multi-client MCP configs and builds a prioritized fix checklist', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'mcp-scope-doctor-'));
+    const cwd = join(tmpRoot, 'workspace');
+    const home = join(tmpRoot, 'home');
+    mkdirSync(join(cwd, '.vscode'), { recursive: true });
+    mkdirSync(join(home, '.cursor'), { recursive: true });
+
+    try {
+      writeFileSync(
+        join(cwd, '.mcp.json'),
+        JSON.stringify({
+          mcpServers: {
+            healthy: {
+              command: process.execPath,
+              args: [HEALTHY_SERVER],
+            },
+          },
+        }),
+      );
+      writeFileSync(
+        join(cwd, '.vscode', 'mcp.json'),
+        JSON.stringify({
+          servers: {
+            unpinned: {
+              command: 'npx',
+              args: ['-y', '@modelcontextprotocol/server-memory'],
+            },
+          },
+        }),
+      );
+      writeFileSync(
+        join(home, '.cursor', 'mcp.json'),
+        JSON.stringify({
+          mcpServers: {
+            disabled_srv: {
+              command: 'node',
+              args: ['server.js'],
+              disabled: true,
+            },
+          },
+        }),
+      );
+
+      const discovered = discoverMcpConfigPaths(cwd, home);
+      assert.equal(discovered.length, 3);
+      assert.equal(identifyMcpConfigClient(join(cwd, '.mcp.json'), cwd, home), 'Claude Code (project .mcp.json)');
+      assert.equal(identifyMcpConfigClient(join(cwd, '.vscode', 'mcp.json'), cwd, home), 'VS Code (.vscode/mcp.json)');
+
+      const report = await runDoctor({
+        cwd,
+        homeDir: home,
+        skipBinaryChecks: true,
+      });
+
+      assert.equal(report.summary.configsFound, 3);
+      assert.equal(report.summary.totalServers, 3);
+      assert.equal(report.summary.enabledServers, 2);
+      assert.equal(report.summary.disabledServers, 1);
+      assert.equal(report.summary.passed, true);
+      assert.ok(report.environment.some((e) => e.id === 'node' && e.status === 'pass'));
+      assert.ok(report.checklist.some((item) => item.ruleId === 'CFG-002'));
+
+      const terminal = formatDoctorReport(report, 'terminal', false);
+      assert.ok(terminal.includes('Environment & MCP Doctor'));
+      assert.ok(terminal.includes('Fix Checklist'));
+
+      const md = formatDoctorReport(report, 'markdown');
+      assert.ok(md.includes('## mcp-scope Doctor Report'));
+
+      const html = formatDoctorReport(report, 'html');
+      assert.ok(html.includes('mcp-scope Environment &amp; MCP Doctor'));
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('probes live servers with --live and enforces combined token budget', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'mcp-scope-doctor-live-'));
+    const configPath = join(tmpRoot, '.mcp.json');
+
+    try {
+      writeFileSync(
+        configPath,
+        JSON.stringify({
+          mcpServers: {
+            healthy: {
+              command: process.execPath,
+              args: [HEALTHY_SERVER],
+            },
+          },
+        }),
+      );
+
+      const okReport = await runDoctor({
+        cwd: tmpRoot,
+        configPaths: [configPath],
+        live: true,
+        maxTokens: 5000,
+        skipBinaryChecks: true,
+      });
+      assert.equal(okReport.summary.liveProbedServers, 1);
+      assert.ok(okReport.summary.totalLiveTokens > 0);
+      assert.equal(okReport.summary.passed, true);
+
+      const overBudgetReport = await runDoctor({
+        cwd: tmpRoot,
+        configPaths: [configPath],
+        live: true,
+        maxTokens: 10,
+        skipBinaryChecks: true,
+      });
+      assert.equal(overBudgetReport.summary.passed, false);
+      assert.ok(overBudgetReport.checklist.some((item) => item.ruleId === 'TOK-001'));
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('runs mcp-scope doctor CLI end-to-end with exit codes and JSON output', async () => {
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [CLI_ENTRY, 'doctor', SAMPLE_CONFIG, '--format', 'json', '--no-config'],
+      { encoding: 'utf8' },
+    );
+    const parsed = JSON.parse(stdout) as {
+      summary: { configsFound: number; passed: boolean; severityCounts: { critical: number } };
+    };
+    assert.equal(parsed.summary.configsFound, 1);
+    assert.equal(parsed.summary.passed, true);
+    assert.ok(parsed.summary.severityCounts.critical >= 1);
+
+    let failedExitCode: number | undefined;
+    try {
+      await execFileAsync(
+        process.execPath,
+        [CLI_ENTRY, 'doctor', SAMPLE_CONFIG, '--fail-on', 'critical', '--no-config'],
+        { encoding: 'utf8' },
+      );
+    } catch (err) {
+      const e = err as { code?: number };
+      failedExitCode = e.code;
+    }
+    assert.equal(failedExitCode, 1);
+  });
+
+  it('ships valid server.json matching package.json for Official MCP Registry', () => {
+    const pkg = JSON.parse(readFileSync(resolve(PROJECT_ROOT, 'package.json'), 'utf8')) as {
+      name: string;
+      mcpName: string;
+      version: string;
+    };
+    const serverManifest = JSON.parse(readFileSync(resolve(PROJECT_ROOT, 'server.json'), 'utf8')) as {
+      $schema: string;
+      name: string;
+      version: string;
+      repository: { url: string; source: string };
+      packages: Array<{
+        registryType: string;
+        identifier: string;
+        version: string;
+        transport: { type: string };
+        packageArguments?: Array<{ type: string; value: string }>;
+      }>;
+    };
+
+    assert.ok(serverManifest.$schema.includes('modelcontextprotocol.io/schemas/'));
+    assert.equal(serverManifest.name, pkg.mcpName);
+    assert.equal(serverManifest.version, pkg.version);
+    assert.equal(serverManifest.repository.source, 'github');
+    assert.equal(serverManifest.packages[0]?.registryType, 'npm');
+    assert.equal(serverManifest.packages[0]?.identifier, pkg.name);
+    assert.equal(serverManifest.packages[0]?.version, pkg.version);
+    assert.equal(serverManifest.packages[0]?.transport.type, 'stdio');
+    assert.equal(serverManifest.packages[0]?.packageArguments?.[0]?.value, 'mcp');
   });
 });

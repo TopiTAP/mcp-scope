@@ -57,9 +57,26 @@ export {
   CONFIG_RULES,
   auditConfigFile,
   discoverMcpConfigPaths,
+  identifyMcpConfigClient,
   type AuditConfigOptions,
 } from './config/config-auditor.js';
-export { formatAuditReport, formatConfigReport, formatDiffReport, formatRulesList } from './reporters/index.js';
+export {
+  formatAuditReport,
+  formatConfigReport,
+  formatDiffReport,
+  formatDoctorReport,
+  formatRulesList,
+} from './reporters/index.js';
+export {
+  runDoctor,
+  type DoctorCheckStatus,
+  type DoctorConfigEntry,
+  type DoctorEnvCheck,
+  type DoctorFixItem,
+  type DoctorOptions,
+  type DoctorReport,
+  type DoctorSummary,
+} from './doctor.js';
 export {
   MCP_SCOPE_SERVER_TOOLS,
   startMcpScopeServer,
