@@ -3,7 +3,7 @@
   "name": "io.github.TopiTAP/mcp-scope",
   "title": "mcp-scope",
   "description": "Zero-dependency MCP server auditor, context token profiler, schema linter, and tool-poisoning security scanner.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "repository": {
     "url": "https://github.com/TopiTAP/mcp-scope",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "npm",
       "identifier": "@ha282504/mcp-scope",
-      "version": "0.6.0",
+      "version": "0.7.0",
       "transport": {
         "type": "stdio"
       },

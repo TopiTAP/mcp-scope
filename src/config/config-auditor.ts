@@ -75,7 +75,7 @@ const SENSITIVE_ENV_KEY = /(api[_-]?key|token|secret|password|passwd|private[_-]
 const ENV_PLACEHOLDER = /^\$\{?[A-Z0-9_]+\}?$|^<[^>]+>$|^YOUR_|^REPLACE_|^CHANGE_ME|^xxx+$/i;
 const SHELL_WRAPPERS = new Set(['sh', 'bash', 'zsh', 'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh']);
 
-function isHardcodedSecret(envKey: string, envValue: string): boolean {
+export function isHardcodedSecret(envKey: string, envValue: string): boolean {
   const trimmed = envValue.trim();
   if (!trimmed || ENV_PLACEHOLDER.test(trimmed) || /\$\{[A-Z0-9_]+\}/i.test(trimmed)) return false;
 
@@ -90,7 +90,7 @@ function isHardcodedSecret(envKey: string, envValue: string): boolean {
   return false;
 }
 
-function isUnpinnedNpxPackage(command: string, args: string[]): string | null {
+export function isUnpinnedNpxPackage(command: string, args: string[]): string | null {
   const base = command.replace(/^.*[/\\]/, '').toLowerCase();
   if (base !== 'npx' && base !== 'npx.cmd') return null;
 
@@ -115,7 +115,7 @@ function isUnpinnedNpxPackage(command: string, args: string[]): string | null {
   return null;
 }
 
-function isLocalhostUrl(rawUrl: string): boolean {
+export function isLocalhostUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     return (

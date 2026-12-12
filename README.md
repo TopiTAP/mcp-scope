@@ -86,6 +86,7 @@ Top Context Token Consumers
 | `mcp-scope diff <before.json> <after.json> [opts]` | Compare two manifests for token delta, breaking schema changes & new findings |
 | `mcp-scope audit-config [path] [opts]` | Audit MCP client config files (auto-discovers local configs if path omitted) |
 | `mcp-scope doctor [paths...] [opts]` | One-command environment & multi-config MCP health check + prioritized fix checklist |
+| `mcp-scope fix [path] [opts]` | Auto-remediate config secrets (`CFG-001`), unpinned `npx` (`CFG-002`), and `http://` (`CFG-005`) |
 | `mcp-scope init [options]` | Scaffold a starter `mcp-scope.config.json` custom ruleset |
 | `mcp-scope mcp` | Run `mcp-scope` as a stdio MCP server (for Claude Code / Desktop / Cursor) |
 | `mcp-scope rules [--format ...]` | List all built-in security, schema, token, and config rules |
@@ -194,6 +195,10 @@ npx @ha282504/mcp-scope doctor
 
 # Probe all enabled servers live and generate an interactive HTML report
 npx @ha282504/mcp-scope doctor --live --format html -o doctor-report.html
+
+# Preview or apply auto-fixes (replaces hardcoded secrets with ${VAR}, upgrades http://, pins npx)
+npx @ha282504/mcp-scope fix --dry-run --pin-versions
+npx @ha282504/mcp-scope doctor --fix
 ```
 
 ### Use `mcp-scope` Inside Claude Code / Claude Desktop / Cursor
@@ -205,7 +210,7 @@ Add `mcp-scope` as an MCP server (`io.github.TopiTAP/mcp-scope` in `server.json`
   "mcpServers": {
     "mcp-scope": {
       "command": "npx",
-      "args": ["-y", "@ha282504/mcp-scope@0.6.0", "mcp"]
+      "args": ["-y", "@ha282504/mcp-scope@0.7.0", "mcp"]
     }
   }
 }
@@ -256,7 +261,7 @@ steps:
       node-version: 22
 
   - name: Audit MCP server with mcp-scope
-    uses: TopiTAP/mcp-scope@v0.6.0
+    uses: TopiTAP/mcp-scope@v0.7.0
     with:
       mode: inspect
       command: node ./dist/server.js
@@ -286,6 +291,7 @@ steps:
 - [x] `v0.4.0` — Custom rulesets (`mcp-scope.config.json`) & interactive standalone HTML report (`--format html`)
 - [x] `v0.5.0` — Built-in stdio MCP server mode (`mcp-scope mcp`), CI self-audit dogfooding, and ready-to-use examples
 - [x] `v0.6.0` — `mcp-scope doctor` environment & multi-config health check + `server.json` Official MCP Registry manifest
+- [x] `v0.7.0` — `mcp-scope fix` & `doctor --fix` auto-remediation, `run_mcp_doctor` MCP tool, and automated GitHub Release workflow
 
 ## License
 

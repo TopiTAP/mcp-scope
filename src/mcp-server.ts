@@ -1,5 +1,13 @@
-import { ALL_RULES, auditConfigFile, discoverMcpConfigPaths, inspectAndAuditHttp, inspectAndAuditStdio, scanManifestFile } from './index.js';
-import { formatAuditReport, formatConfigReport } from './reporters/index.js';
+import {
+  ALL_RULES,
+  auditConfigFile,
+  discoverMcpConfigPaths,
+  inspectAndAuditHttp,
+  inspectAndAuditStdio,
+  runDoctor,
+  scanManifestFile,
+} from './index.js';
+import { formatAuditReport, formatConfigReport, formatDoctorReport } from './reporters/index.js';
 import type { McpTool } from './types.js';
 import { TOOL_VERSION } from './version.js';
 
@@ -108,6 +116,26 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
       openWorldHint: false,
     },
   },
+  {
+    name: 'run_mcp_doctor',
+    description:
+      'Check local Node/npm/npx environment and audit all discovered Claude, Cursor, and VS Code MCP configs with a fix checklist.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        live: {
+          type: 'boolean',
+          description: 'Probe enabled servers live to measure combined token usage.',
+        },
+      },
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
 ];
 
 async function handleToolCall(
@@ -118,6 +146,14 @@ async function handleToolCall(
     if (name === 'list_mcp_scope_rules') {
       return {
         content: [{ type: 'text', text: JSON.stringify(ALL_RULES, null, 2) }],
+      };
+    }
+
+    if (name === 'run_mcp_doctor') {
+      const live = Boolean(args.live);
+      const report = await runDoctor({ live });
+      return {
+        content: [{ type: 'text', text: formatDoctorReport(report, 'markdown') }],
       };
     }
 

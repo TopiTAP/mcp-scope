@@ -78,6 +78,14 @@ export {
   type DoctorSummary,
 } from './doctor.js';
 export {
+  fixMcpConfigFile,
+  formatFixReport,
+  type ExtractedEnvHint,
+  type FixAction,
+  type FixConfigOptions,
+  type FixConfigReport,
+} from './fixer.js';
+export {
   MCP_SCOPE_SERVER_TOOLS,
   startMcpScopeServer,
 } from './mcp-server.js';

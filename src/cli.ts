@@ -9,10 +9,12 @@ import {
   diffSnapshots,
   discoverMcpConfigPaths,
   discoverRulesetConfigPath,
+  fixMcpConfigFile,
   formatAuditReport,
   formatConfigReport,
   formatDiffReport,
   formatDoctorReport,
+  formatFixReport,
   formatRulesList,
   inspectAndAuditHttp,
   inspectAndAuditStdio,
@@ -42,6 +44,7 @@ USAGE:
   mcp-scope diff <before.json> <after.json> [options]
   mcp-scope audit-config [config-path] [options]
   mcp-scope doctor [config-paths...] [options]
+  mcp-scope fix [config-path] [options]
   mcp-scope init [options]
   mcp-scope mcp
   mcp-scope rules [--format terminal|json|markdown|html]
@@ -52,6 +55,7 @@ COMMANDS:
   diff           Compare two MCP manifests for token delta, breaking schema changes & new findings
   audit-config   Audit claude_desktop_config.json, .mcp.json, Cursor or VS Code MCP configs
   doctor         One-command local environment & MCP health check across all discovered configs
+  fix            Auto-fix MCP config secrets (CFG-001), unpinned npx (CFG-002), and HTTP URLs (CFG-005)
   init           Create a starter mcp-scope.config.json ruleset in the current directory
   mcp            Run mcp-scope itself as a stdio MCP server (for Claude Code / Cursor / Desktop)
   rules          List all built-in security, schema, token, and config rules
@@ -70,6 +74,10 @@ OPTIONS:
   --fail-on <severity>      Exit code 1 on findings >= severity: critical | high | medium | low
   --timeout <ms>            MCP handshake/request timeout in ms (default: 15000)
   --live                    (audit-config / doctor) Also probe configured stdio & HTTP/SSE MCP servers
+  --fix                     (doctor) Auto-remediate fixable issues across discovered configs
+  --dry-run                 (fix / doctor --fix) Preview config changes without writing files
+  --no-backup               (fix / doctor --fix) Do not create .bak backup before modifying config
+  --pin-versions            (fix / doctor --fix) Resolve and pin unpinned npx packages via npm registry
   --no-color                Disable ANSI colors in terminal output
   -v, --version             Print mcp-scope version
   -h, --help                Show this help message
@@ -105,6 +113,10 @@ interface ParsedCliArgs {
   failOnNewHigh: boolean;
   timeoutMs?: number;
   live: boolean;
+  fix: boolean;
+  dryRun: boolean;
+  noBackup: boolean;
+  pinVersions: boolean;
   useColor: boolean;
   help: boolean;
   version: boolean;
@@ -147,6 +159,10 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
     headers: {},
     transport: 'auto',
     live: false,
+    fix: false,
+    dryRun: false,
+    noBackup: false,
+    pinVersions: false,
     failOnBreaking: false,
     failOnNewHigh: false,
     useColor: !process.env.NO_COLOR && Boolean(process.stdout.isTTY),
@@ -162,6 +178,14 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
       parsed.version = true;
     } else if (arg === '--live') {
       parsed.live = true;
+    } else if (arg === '--fix') {
+      parsed.fix = true;
+    } else if (arg === '--dry-run') {
+      parsed.dryRun = true;
+    } else if (arg === '--no-backup') {
+      parsed.noBackup = true;
+    } else if (arg === '--pin-versions') {
+      parsed.pinVersions = true;
     } else if (arg === '--no-config') {
       parsed.noConfig = true;
     } else if (arg === '--force') {
@@ -420,7 +444,55 @@ async function main(): Promise<void> {
       return;
     }
 
+    if (args.command === 'fix') {
+      const targetPaths =
+        args.positionals.length > 0 ? args.positionals : discoverMcpConfigPaths();
+      if (targetPaths.length === 0) {
+        throw new Error(
+          'No MCP config file found automatically. Pass a path: mcp-scope fix <path>',
+        );
+      }
+      const fixReports = [];
+      for (const cfgPath of targetPaths) {
+        fixReports.push(
+          await fixMcpConfigFile(cfgPath, {
+            dryRun: args.dryRun,
+            backup: !args.noBackup,
+            pinVersions: args.pinVersions,
+            timeoutMs: args.timeoutMs,
+          }),
+        );
+      }
+      if (args.format === 'json') {
+        emitOutput(
+          JSON.stringify(fixReports.length === 1 ? fixReports[0] : fixReports, null, 2),
+          args.output,
+        );
+      } else {
+        const rendered = fixReports
+          .map((r) => formatFixReport(r, args.format, args.useColor))
+          .join('\n');
+        emitOutput(rendered, args.output);
+      }
+      return;
+    }
+
     if (args.command === 'doctor') {
+      if (args.fix) {
+        const targetPaths =
+          args.positionals.length > 0 ? args.positionals : discoverMcpConfigPaths();
+        for (const cfgPath of targetPaths) {
+          const fixReport = await fixMcpConfigFile(cfgPath, {
+            dryRun: args.dryRun,
+            backup: !args.noBackup,
+            pinVersions: args.pinVersions,
+            timeoutMs: args.timeoutMs,
+          });
+          if (args.format !== 'json' && fixReport.actions.length > 0) {
+            console.error(formatFixReport(fixReport, 'terminal', args.useColor));
+          }
+        }
+      }
       const report = await runDoctor({
         ...auditOptions,
         configPaths: args.positionals.length > 0 ? args.positionals : undefined,

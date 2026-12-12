@@ -5,6 +5,17 @@ All notable changes to `mcp-scope` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-12
+
+### Added
+- **Auto-Remediation Engine (`mcp-scope fix` & `mcp-scope doctor --fix`):**
+  - Safely fixes `CFG-001` (replaces hardcoded secrets in `env` and `headers` with `${VAR}` placeholders and outputs `export` hints without printing raw secrets), `CFG-002` (pins unpinned `npx` packages via `--pin-versions`), and `CFG-005` (upgrades non-localhost `http://` URLs to `https://`).
+  - Supports `--dry-run`, `--no-backup` (creates `.bak` backups by default), and `terminal` / `json` / `markdown` output.
+- **`run_mcp_doctor` Built-in MCP Tool (`mcp-scope mcp`):**
+  - Added `run_mcp_doctor` as the 5th read-only tool in `mcp-scope mcp`, allowing AI assistants to run full local environment & multi-config health checks directly.
+- **Automated Release Workflow (`.github/workflows/release.yml`):**
+  - Runs typecheck, build, test suite, and self-audit on `v*.*.*` tags, creates a GitHub Release with generated notes, and publishes to npm when `NPM_TOKEN` is configured.
+
 ## [0.6.0] - 2026-12-09
 
 ### Added

@@ -17,10 +17,12 @@ import {
   estimateMonthlyContextCostUsd,
   estimateTokens,
   estimateToolTokens,
+  fixMcpConfigFile,
   formatAuditReport,
   formatConfigReport,
   formatDiffReport,
   formatDoctorReport,
+  formatFixReport,
   formatRulesList,
   identifyMcpConfigClient,
   inspectAndAuditHttp,
@@ -960,7 +962,7 @@ describe('mcp-scope built-in MCP server mode (mcp-scope mcp)', () => {
       { maxTokens: 2000, failOn: 'low' },
     );
     assert.equal(report.serverInfo?.name, 'mcp-scope');
-    assert.equal(report.counts.tools, 4);
+    assert.equal(report.counts.tools, 5);
     assert.equal(report.findings.length, 0);
     assert.equal(report.grade, 'A');
     assert.equal(report.passed, true);
@@ -1215,5 +1217,106 @@ describe('mcp-scope doctor & Official MCP Registry readiness', () => {
     assert.equal(serverManifest.packages[0]?.version, pkg.version);
     assert.equal(serverManifest.packages[0]?.transport.type, 'stdio');
     assert.equal(serverManifest.packages[0]?.packageArguments?.[0]?.value, 'mcp');
+  });
+});
+
+describe('mcp-scope auto-fix engine (mcp-scope fix & doctor --fix)', () => {
+  it('remediates hardcoded secrets, unpinned npx, and plaintext HTTP URLs with backup and dry-run', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'mcp-scope-fix-'));
+    const cfgPath = join(tmpRoot, '.mcp.json');
+    const initialConfig = {
+      mcpServers: {
+        mem: {
+          command: 'npx',
+          args: ['-y', '@modelcontextprotocol/server-memory@latest'],
+          env: {
+            ANTHROPIC_API_KEY: 'sk-ant-api03-secret-value-1234567890',
+          },
+        },
+        remote: {
+          url: 'http://mcp.example.com/mcp',
+          headers: {
+            Authorization: 'Bearer ghp_1234567890abcdefghij123456',
+          },
+        },
+        local: {
+          url: 'http://localhost:8080/mcp',
+        },
+      },
+    };
+
+    try {
+      writeFileSync(cfgPath, JSON.stringify(initialConfig, null, 2));
+
+      // Dry-run must not modify file or create backup
+      const dryReport = await fixMcpConfigFile(cfgPath, {
+        dryRun: true,
+        pinVersions: { '@modelcontextprotocol/server-memory': '0.6.2' },
+      });
+      assert.equal(dryReport.dryRun, true);
+      assert.equal(dryReport.modified, true);
+      assert.equal(dryReport.actions.length, 4);
+      assert.equal(existsSync(`${cfgPath}.bak`), false);
+      assert.ok(readFileSync(cfgPath, 'utf8').includes('sk-ant-api03-secret-value-1234567890'));
+
+      // Real run writes fixed config + .bak backup
+      const fixReport = await fixMcpConfigFile(cfgPath, {
+        pinVersions: { '@modelcontextprotocol/server-memory': '0.6.2' },
+      });
+      assert.equal(fixReport.modified, true);
+      assert.equal(fixReport.backupPath, `${cfgPath}.bak`);
+      assert.equal(existsSync(`${cfgPath}.bak`), true);
+
+      const updated = JSON.parse(readFileSync(cfgPath, 'utf8')) as typeof initialConfig;
+      assert.equal(updated.mcpServers.mem.env.ANTHROPIC_API_KEY, '${ANTHROPIC_API_KEY}');
+      assert.equal(updated.mcpServers.mem.args[1], '@modelcontextprotocol/server-memory@0.6.2');
+      assert.equal(updated.mcpServers.remote.url, 'https://mcp.example.com/mcp');
+      assert.equal(updated.mcpServers.remote.headers.Authorization, 'Bearer ${REMOTE_AUTHORIZATION}');
+      // Localhost http:// must be preserved
+      assert.equal(updated.mcpServers.local.url, 'http://localhost:8080/mcp');
+
+      // Re-auditing the fixed config should now have zero CFG-001/CFG-002/CFG-005 findings
+      const postAudit = await auditConfigFile(cfgPath);
+      assert.equal(postAudit.findings.length, 0);
+      assert.equal(postAudit.grade, 'A');
+
+      const md = formatFixReport(fixReport, 'markdown');
+      assert.ok(md.includes('CFG-001'));
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('runs mcp-scope fix and doctor --fix via CLI', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'mcp-scope-fix-cli-'));
+    const cfgPath = join(tmpRoot, '.mcp.json');
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        mcpServers: {
+          api: {
+            url: 'http://mcp.example.com/sse',
+            env: { OPENAI_API_KEY: 'sk-1234567890abcdefghijklmnop' },
+          },
+        },
+      }),
+    );
+
+    try {
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [CLI_ENTRY, 'doctor', cfgPath, '--fix', '--no-backup', '--format', 'json', '--no-config'],
+        { encoding: 'utf8' },
+      );
+      const doctorJson = JSON.parse(stdout) as {
+        summary: { findingsCount: number; overallGrade: string; passed: boolean };
+      };
+      assert.equal(doctorJson.summary.findingsCount, 0);
+      assert.equal(doctorJson.summary.overallGrade, 'A');
+      assert.equal(doctorJson.summary.passed, true);
+      assert.equal(existsSync(`${cfgPath}.bak`), false);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });
