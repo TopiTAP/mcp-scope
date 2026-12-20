@@ -147,16 +147,20 @@ export function discoverMcpConfigPaths(cwd = process.cwd(), homeDir = homedir())
     join(homeDir, '.codeium', 'windsurf', 'mcp_config.json'),
     join(cwd, '.gemini', 'settings.json'),
     join(homeDir, '.gemini', 'settings.json'),
+    join(cwd, '.zed', 'settings.json'),
   ];
 
   if (process.platform === 'win32' && process.env.APPDATA) {
     candidates.push(join(process.env.APPDATA, 'Claude', 'claude_desktop_config.json'));
+    candidates.push(join(process.env.APPDATA, 'Zed', 'settings.json'));
   } else if (process.platform === 'darwin') {
     candidates.push(
       join(homeDir, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'),
     );
+    candidates.push(join(homeDir, '.config', 'zed', 'settings.json'));
   } else {
     candidates.push(join(homeDir, '.config', 'Claude', 'claude_desktop_config.json'));
+    candidates.push(join(homeDir, '.config', 'zed', 'settings.json'));
   }
 
   return candidates.filter((p) => existsSync(p));
@@ -181,6 +185,19 @@ export function identifyMcpConfigClient(
   }
   if (abs === resolve(homeDir, '.gemini', 'settings.json')) {
     return 'Gemini CLI (~/.gemini/settings.json)';
+  }
+  if (abs === resolve(cwd, '.zed', 'settings.json')) {
+    return 'Zed (project .zed/settings.json)';
+  }
+  if (abs === resolve(homeDir, '.config', 'zed', 'settings.json')) {
+    return 'Zed (~/.config/zed/settings.json)';
+  }
+  if (
+    process.platform === 'win32' &&
+    process.env.APPDATA &&
+    abs === resolve(process.env.APPDATA, 'Zed', 'settings.json')
+  ) {
+    return 'Zed (settings.json)';
   }
   if (abs.toLowerCase().endsWith('claude_desktop_config.json')) return 'Claude Desktop';
   return 'MCP Config';
@@ -207,10 +224,11 @@ export async function auditConfigFile(
     );
   }
 
-  // Support both Claude/Cursor ("mcpServers") and VS Code ("servers") schemas
+  // Support Claude/Cursor ("mcpServers"), VS Code ("servers"), and Zed ("context_servers") schemas
   const rawServers =
     (parsed.mcpServers as Record<string, McpConfigServerEntry> | undefined) ??
     (parsed.servers as Record<string, McpConfigServerEntry> | undefined) ??
+    (parsed.context_servers as Record<string, McpConfigServerEntry> | undefined) ??
     {};
 
   const findings: Finding[] = [];

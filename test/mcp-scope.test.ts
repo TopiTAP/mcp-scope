@@ -1682,4 +1682,44 @@ describe('mcp-scope auto-fix engine (mcp-scope fix & doctor --fix)', () => {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('discovers Zed settings.json and audits context_servers entries', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'mcp-scope-zed-cwd-'));
+    const home = mkdtempSync(join(tmpdir(), 'mcp-scope-zed-home-'));
+    const zedUserDir = join(home, '.config', 'zed');
+    const zedProjectDir = join(cwd, '.zed');
+    mkdirSync(zedUserDir, { recursive: true });
+    mkdirSync(zedProjectDir, { recursive: true });
+    const zedUserPath = join(zedUserDir, 'settings.json');
+    const zedProjectPath = join(zedProjectDir, 'settings.json');
+    const fixture = JSON.stringify({
+      context_servers: {
+        local_server: {
+          command: 'node',
+          args: ['server.js'],
+          env: { API_TOKEN: '${API_TOKEN}' },
+        },
+        remote_server: {
+          url: 'http://api.example.com/mcp',
+        },
+      },
+    });
+    writeFileSync(zedUserPath, fixture, 'utf8');
+    writeFileSync(zedProjectPath, fixture, 'utf8');
+
+    try {
+      const discovered = discoverMcpConfigPaths(cwd, home);
+      assert.ok(discovered.includes(zedProjectPath));
+      assert.ok(discovered.includes(zedUserPath));
+      assert.equal(identifyMcpConfigClient(zedProjectPath, cwd, home), 'Zed (project .zed/settings.json)');
+      assert.equal(identifyMcpConfigClient(zedUserPath, cwd, home), 'Zed (~/.config/zed/settings.json)');
+
+      const report = await auditConfigFile(zedUserPath);
+      assert.equal(report.servers.length, 2);
+      assert.ok(report.findings.some((f) => f.ruleId === 'CFG-005'));
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 });
