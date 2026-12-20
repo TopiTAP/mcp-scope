@@ -1682,4 +1682,71 @@ describe('mcp-scope auto-fix engine (mcp-scope fix & doctor --fix)', () => {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('discovers and audits OpenAI Codex config.toml MCP servers', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'mcp-scope-codex-'));
+    const cwd = join(tmpRoot, 'workspace');
+    const home = join(tmpRoot, 'home');
+    const projectCodex = join(cwd, '.codex', 'config.toml');
+    const userCodex = join(home, '.codex', 'config.toml');
+    mkdirSync(join(cwd, '.codex'), { recursive: true });
+    mkdirSync(join(home, '.codex'), { recursive: true });
+
+    try {
+      writeFileSync(
+        userCodex,
+        [
+          '# Codex user config',
+          'model = "o3"',
+          '',
+          '[mcp_servers.filesystem]',
+          'command = "npx"',
+          'args = [',
+          '  "-y",',
+          '  "@modelcontextprotocol/server-filesystem"',
+          ']',
+          '',
+          '[mcp_servers.filesystem.env]',
+          'API_TOKEN = "sk-ant-1234567890abcdefghij"',
+          '',
+          '[mcp_servers."remote-docs"]',
+          'url = "http://docs.example.com/mcp"',
+          'http_headers = { Authorization = "Bearer abcdefghijklmnopqrstuvwxyz1234" }',
+          '',
+          '[mcp_servers.disabled_srv]',
+          'command = "node"',
+          'args = ["server.js"]',
+          'enabled = false',
+        ].join('\n'),
+      );
+      writeFileSync(
+        projectCodex,
+        [
+          '[mcp_servers.local_tool]',
+          'url = "https://mcp.example.com/sse"',
+        ].join('\n'),
+      );
+
+      const discovered = discoverMcpConfigPaths(cwd, home);
+      assert.ok(discovered.includes(projectCodex));
+      assert.ok(discovered.includes(userCodex));
+      assert.equal(identifyMcpConfigClient(projectCodex, cwd, home), 'Codex CLI (project .codex/config.toml)');
+      assert.equal(identifyMcpConfigClient(userCodex, cwd, home), 'Codex CLI (~/.codex/config.toml)');
+
+      const report = await auditConfigFile(userCodex);
+      assert.equal(report.servers.length, 3);
+      assert.equal(report.servers.find((s) => s.name === 'disabled_srv')?.disabled, true);
+      assert.ok(report.findings.some((f) => f.ruleId === 'CFG-001' && f.target.includes('filesystem')));
+      assert.ok(report.findings.some((f) => f.ruleId === 'CFG-002' && f.target.includes('filesystem')));
+      assert.ok(report.findings.some((f) => f.ruleId === 'CFG-005' && f.target.includes('remote-docs')));
+      assert.ok(report.findings.some((f) => f.ruleId === 'CFG-001' && f.target.includes('remote-docs')));
+
+      const projectReport = await auditConfigFile(projectCodex);
+      assert.equal(projectReport.servers.length, 1);
+      assert.equal(projectReport.findings.length, 0);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
 });
