@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `SCHEMA-011` flags empty enums, duplicate choices, and defaults outside the enum on top-level tool parameters.
 
+### Changed
+- Trimmed built-in MCP tool descriptions (with a usage example each) from ~1,125 to ~818 context tokens per turn.
+- MCP server now negotiates protocol version: echoes supported client versions (2024-11-05, 2025-03-26, 2025-06-18), otherwise offers 2025-03-26.
+
 ### Fixed
 - Reject malformed manifest collections and entries instead of scanning them as an empty server.
 - Reject unsupported CLI output formats with exit code 2 before reading input or probing servers. The help text lists the formats available to each command.

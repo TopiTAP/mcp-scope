@@ -1281,6 +1281,50 @@ describe('mcp-scope built-in MCP server mode (mcp-scope mcp)', () => {
   });
 });
 
+describe('mcp-scope protocol version negotiation', () => {
+  it('echoes supported client versions and offers 2025-03-26 otherwise', async () => {
+    const { spawn } = await import('node:child_process');
+    const handshake = (requested: string) =>
+      new Promise<{ protocolVersion?: string; tools?: unknown[] }>((resolveDone, rejectDone) => {
+        const proc = spawn(process.execPath, [CLI_ENTRY, 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'] });
+        const timer = setTimeout(() => { proc.kill(); rejectDone(new Error('handshake timed out')); }, 5000);
+        let buf = '';
+        const seen: Record<number, Record<string, unknown>> = {};
+        proc.stdout.on('data', (chunk: Buffer) => {
+          buf += chunk.toString('utf8');
+          const lines = buf.split('\n');
+          buf = lines.pop() ?? '';
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const msg = JSON.parse(line) as { id?: number; result?: Record<string, unknown> };
+            if (msg.id && msg.result) seen[msg.id] = msg.result;
+          }
+          if (seen[1] && seen[2]) {
+            clearTimeout(timer);
+            proc.stdin.end();
+            proc.kill();
+            resolveDone({
+              protocolVersion: seen[1].protocolVersion as string,
+              tools: seen[2].tools as unknown[],
+            });
+          }
+        });
+        proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: requested, capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } })}\n`);
+        proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} })}\n`);
+        proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })}\n`);
+      });
+
+    for (const version of ['2024-11-05', '2025-03-26', '2025-06-18']) {
+      const res = await handshake(version);
+      assert.equal(res.protocolVersion, version);
+      assert.equal(res.tools?.length, 5);
+    }
+    const future = await handshake('2026-07-28');
+    assert.equal(future.protocolVersion, '2025-03-26');
+    assert.equal(future.tools?.length, 5);
+  });
+});
+
 describe('mcp-scope doctor & Official MCP Registry readiness', () => {
   it('auto-discovers multi-client MCP configs and builds a prioritized fix checklist', async () => {
     const tmpRoot = mkdtempSync(join(tmpdir(), 'mcp-scope-doctor-'));

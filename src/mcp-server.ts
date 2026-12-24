@@ -23,17 +23,17 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     name: 'audit_mcp_config',
     title: 'Audit MCP Config',
     description:
-      'Audit an MCP client configuration file for hardcoded secrets, unpinned npx packages, shell wrappers, and unencrypted HTTP endpoints. Use this when reviewing Claude Desktop, Claude Code, Cursor, VS Code, Windsurf, or Gemini CLI configs; for a live server use inspect_mcp_server, and for offline manifests use scan_mcp_manifest. Read-only, no side effects unless live is true. Returns a Markdown report with score, grade, severity counts, and findings.',
+      'Audit an MCP client config (Claude, Cursor, VS Code, Windsurf, Gemini CLI) for hardcoded secrets, unpinned npx packages, shell wrappers, and HTTP endpoints. Read-only unless live. Returns Markdown report with grade and findings. Example: audit_mcp_config with configPath "./.mcp.json".',
     inputSchema: {
       type: 'object',
       properties: {
         configPath: {
           type: 'string',
-          description: 'Optional path to an MCP config file; when omitted, auto-discovers the first local config (e.g. "./.mcp.json").',
+          description: 'Config file path; omitted = auto-discover first local config.',
         },
         live: {
           type: 'boolean',
-          description: 'Set true to also probe enabled servers live for combined token usage; defaults to false.',
+          description: 'Also probe enabled servers live. Default false.',
         },
       },
     },
@@ -48,26 +48,26 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     name: 'inspect_mcp_server',
     title: 'Inspect MCP Server',
     description:
-      'Inspect a live MCP server over stdio or Streamable HTTP/SSE for context token bloat, JSON Schema quality issues, and tool-poisoning risks. Use this to profile a running server; use scan_mcp_manifest for offline manifests and audit_mcp_config for client config files. Spawns the stdio process or connects to the URL; mcp-scope itself only performs MCP handshake + tools/list and writes nothing, but the spawned command runs with your permissions, so only inspect servers you trust. Returns a Markdown audit report with score, grade, token breakdown, and findings.',
+      'Inspect a live MCP server (stdio or HTTP/SSE) for token bloat, schema issues, and tool-poisoning risks. Only handshake + tools/list, writes nothing, but the spawned command runs with your permissions — inspect only trusted servers. Returns Markdown report. Example: inspect_mcp_server with command "npx", args ["-y", "some-server"].',
     inputSchema: {
       type: 'object',
       properties: {
         url: {
           type: 'string',
-          description: 'Remote MCP server URL starting with http:// or https://; provide this or command, e.g. "https://mcp.example.com/mcp".',
+          description: 'Remote server URL (http/https). Provide this or command.',
         },
         command: {
           type: 'string',
-          description: 'Stdio executable to spawn, e.g. "node" or "npx"; provide this or url.',
+          description: 'Stdio executable to spawn, e.g. "npx". Provide this or url.',
         },
         args: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Arguments passed to the stdio command; defaults to none, e.g. ["./dist/server.js"].',
+          description: 'Arguments for the stdio command, e.g. ["./dist/server.js"].',
         },
         maxTokens: {
           type: 'integer',
-          description: 'Optional total context token budget in tokens; omitted means no budget enforced, e.g. 3000.',
+          description: 'Total token budget, e.g. 3000; omitted = none.',
         },
       },
     },
@@ -82,17 +82,17 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     name: 'scan_mcp_manifest',
     title: 'Scan MCP Manifest',
     description:
-      'Audit an offline MCP tools/list JSON manifest for context token cost, schema quality, and security findings. Use this for exported manifests or CI snapshots without spawning a server; use inspect_mcp_server for live servers and audit_mcp_config for client configs. Read-only with no network or process side effects. Returns a Markdown audit report with score, grade, token breakdown, and findings.',
+      'Audit an offline tools/list JSON manifest for token cost, schema quality, and security findings, without spawning a server. Read-only, no network. Returns Markdown report. Example: scan_mcp_manifest with manifestPath "./tools.json", maxTokens 3000.',
     inputSchema: {
       type: 'object',
       properties: {
         manifestPath: {
           type: 'string',
-          description: 'Path to the tools/list JSON manifest file; required, e.g. "./tools-manifest.json".',
+          description: 'Path to tools/list JSON manifest, e.g. "./tools.json".',
         },
         maxTokens: {
           type: 'integer',
-          description: 'Optional total context token budget in tokens; omitted means no budget enforced, e.g. 3000.',
+          description: 'Total token budget, e.g. 3000; omitted = none.',
         },
       },
       required: ['manifestPath'],
@@ -108,7 +108,7 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     name: 'list_mcp_scope_rules',
     title: 'List mcp-scope Rules',
     description:
-      'List every built-in mcp-scope rule across security, schema, token, and config categories with its ID, severity, and description. Use this to discover rule IDs before configuring overrides in mcp-scope.config.json; for findings on a concrete target use the audit tools instead. Read-only with no side effects. Returns a JSON array of rule definitions.',
+      'List all built-in rules (security, schema, token, config) with ID, severity, and description, e.g. before configuring overrides. Read-only. Returns JSON array. Example: list_mcp_scope_rules with no arguments.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -124,13 +124,13 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     name: 'run_mcp_doctor',
     title: 'Run MCP Doctor',
     description:
-      'Check the local Node/npm/npx environment and audit all discovered Claude, Cursor, VS Code, Windsurf, and Gemini CLI MCP configs with a prioritized fix checklist. Use this for a one-shot local health check; use audit_mcp_config for one specific file. Read-only, no auto-fixes applied; when live is true it probes enabled servers. Returns a Markdown report with score, grade, findings, and fix checklist.',
+      'Health-check local Node/npm/npx and audit all discovered MCP configs, with a prioritized fix checklist. Read-only, no auto-fixes; live probes enabled servers. Returns Markdown report. Example: run_mcp_doctor with live false.',
     inputSchema: {
       type: 'object',
       properties: {
         live: {
           type: 'boolean',
-          description: 'Set true to also probe enabled servers live for combined token usage; defaults to false.',
+          description: 'Also probe enabled servers live. Default false.',
         },
       },
     },
@@ -255,8 +255,14 @@ export function startMcpScopeServer(): Promise<void> {
 
       if (req.method === 'initialize') {
         if (hasId) {
+          // Negotiate: echo the client's version when we support it, else
+          // offer our latest verified version for the client to accept/reject.
+          const SUPPORTED = ['2024-11-05', '2025-03-26', '2025-06-18'];
+          const requested = req.params?.protocolVersion;
+          const protocolVersion =
+            typeof requested === 'string' && SUPPORTED.includes(requested) ? requested : '2025-03-26';
           writeResponse(req.id!, {
-            protocolVersion: '2025-03-26',
+            protocolVersion,
             serverInfo: {
               name: 'mcp-scope',
               version: TOOL_VERSION,
