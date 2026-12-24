@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # mcp-scope has zero runtime dependencies; this only covers dev tooling.
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3

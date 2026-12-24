@@ -37,7 +37,7 @@ npx -y @ha282504/mcp-scope inspect -- node ./dist/server.js
 
 That's it: you get a health score (0–100, Grade A–F), a per-tool token breakdown, and findings you can gate CI on with `--max-tokens` and `--fail-on`.
 
-> Rated **A on [Glama](https://glama.ai/mcp/servers/TopiTAP/mcp-scope)** · 925 npm downloads in the last week and 2,079 in the last month (as of 2026-12-20) · MIT licensed · zero runtime dependencies.
+> Rated **A on [Glama](https://glama.ai/mcp/servers/TopiTAP/mcp-scope)** · MIT licensed · zero runtime dependencies.
 
 ---
 
@@ -398,6 +398,17 @@ steps:
 ## Try it on Glama
 
 mcp-scope is listed on [Glama](https://glama.ai/mcp/servers/TopiTAP/mcp-scope) — browse its tools, check its quality score, and test the server online using [MCP Inspector](https://glama.ai/mcp/inspector) before installing it.
+
+## Contributing
+
+New contributors are very welcome — this project grows through community PRs.
+Start with an issue labeled
+[`good first issue`](https://github.com/TopiTAP/mcp-scope/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
+or [`help wanted`](https://github.com/TopiTAP/mcp-scope/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22),
+read [CONTRIBUTING.md](CONTRIBUTING.md), and open a PR. Small, self-contained
+changes (a new client config discovery, a lint rule, a test case, docs) are
+perfect first contributions. Questions go in
+[Discussions](https://github.com/TopiTAP/mcp-scope/discussions).
 
 ## License
 
