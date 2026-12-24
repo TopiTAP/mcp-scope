@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `SCHEMA-011` flags empty enums, duplicate choices, and defaults outside the enum on top-level tool parameters.
+- GitHub Releases now get rich notes generated from the CHANGELOG section for the tag (`scripts/release-notes.mjs`); v0.7.1–v0.9.0 notes backfilled.
 
 ### Fixed
 - Reject malformed manifest collections and entries instead of scanning them as an empty server.

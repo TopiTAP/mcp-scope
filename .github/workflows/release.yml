@@ -37,10 +37,19 @@ jobs:
       - name: Self-inspect mcp-scope MCP server
         run: node dist/cli.js inspect --no-config --max-tokens 1500 --fail-on low -- node dist/cli.js mcp
 
+      - name: Generate release notes from CHANGELOG
+        id: notes
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          node scripts/release-notes.mjs "$RELEASE_TAG" > release-notes.md
+          echo "title=$(node scripts/release-notes.mjs "$RELEASE_TAG" --title)" >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          generate_release_notes: true
+          name: ${{ steps.notes.outputs.title }}
+          body_path: release-notes.md
 
       - name: Ensure npm >= 11.5.1 for trusted publishing
         run: npm install -g npm@latest
