@@ -137,6 +137,8 @@ function entryUrl(entry: McpConfigServerEntry): string | undefined {
   return undefined;
 }
 
+const CLINE_MCP_SETTINGS = ['.cline', 'data', 'settings', 'cline_mcp_settings.json'];
+
 export function discoverMcpConfigPaths(cwd = process.cwd(), homeDir = homedir()): string[] {
   const candidates = [
     join(cwd, '.mcp.json'),
@@ -159,6 +161,8 @@ export function discoverMcpConfigPaths(cwd = process.cwd(), homeDir = homedir())
     candidates.push(join(homeDir, '.config', 'Claude', 'claude_desktop_config.json'));
   }
 
+  // audit-config uses the first match. Preserve the existing client order.
+  candidates.push(join(homeDir, ...CLINE_MCP_SETTINGS));
   return candidates.filter((p) => existsSync(p));
 }
 
@@ -181,6 +185,9 @@ export function identifyMcpConfigClient(
   }
   if (abs === resolve(homeDir, '.gemini', 'settings.json')) {
     return 'Gemini CLI (~/.gemini/settings.json)';
+  }
+  if (abs === resolve(homeDir, ...CLINE_MCP_SETTINGS)) {
+    return 'Cline (~/.cline/data/settings/cline_mcp_settings.json)';
   }
   if (abs.toLowerCase().endsWith('claude_desktop_config.json')) return 'Claude Desktop';
   return 'MCP Config';
