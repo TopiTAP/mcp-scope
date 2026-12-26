@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `SCHEMA-011` flags empty enums, duplicate choices, and defaults outside the enum on top-level tool parameters.
 - GitHub Releases now get rich notes generated from the CHANGELOG section for the tag (`scripts/release-notes.mjs`); v0.7.1–v0.9.0 notes backfilled.
+- Discover Cline's default MCP settings and label the config in `doctor`.
 
 ### Changed
 - Trimmed built-in MCP tool descriptions (with a usage example each) from ~1,125 to ~818 context tokens per turn.

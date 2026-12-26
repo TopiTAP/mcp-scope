@@ -1402,6 +1402,48 @@ describe('mcp-scope doctor & Official MCP Registry readiness', () => {
     }
   });
 
+  it('discovers the shared Cline settings file and labels its servers in doctor', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mcp-scope-cline-'));
+    const cwd = join(home, 'workspace');
+    const settings = join(home, '.cline', 'data', 'settings');
+    const cline = join(settings, 'cline_mcp_settings.json');
+    const project = join(cwd, '.mcp.json');
+
+    try {
+      mkdirSync(cwd);
+      mkdirSync(settings, { recursive: true });
+      writeFileSync(project, '{"mcpServers":{}}');
+      assert.ok(!discoverMcpConfigPaths(cwd, home).includes(cline));
+
+      writeFileSync(
+        cline,
+        JSON.stringify({
+          mcpServers: {
+            local: { command: 'node', args: ['server.js'] },
+            remote: { url: 'https://example.com/mcp' },
+          },
+        }),
+      );
+
+      const paths = discoverMcpConfigPaths(cwd, home);
+      assert.equal(paths[0], project);
+      assert.ok(paths.includes(cline));
+      const doctor = await runDoctor({
+        cwd,
+        homeDir: home,
+        configPaths: [cline],
+        skipBinaryChecks: true,
+      });
+      assert.equal(doctor.configs[0]?.client, 'Cline (~/.cline/data/settings/cline_mcp_settings.json)');
+      assert.deepEqual(
+        doctor.configs[0]?.report?.servers.map((s) => s.transport),
+        ['stdio', 'http'],
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('discovers Windsurf and Gemini CLI configs and audits serverUrl/httpUrl remote entries', async () => {
     const tmpRoot = mkdtempSync(join(tmpdir(), 'mcp-scope-client-configs-'));
     const cwd = join(tmpRoot, 'workspace');
