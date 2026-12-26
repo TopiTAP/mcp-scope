@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SCHEMA-011` flags empty enums, duplicate choices, and defaults outside the enum on top-level tool parameters.
 - GitHub Releases now get rich notes generated from the CHANGELOG section for the tag (`scripts/release-notes.mjs`); v0.7.1–v0.9.0 notes backfilled.
 
+### Changed
+- Trimmed built-in MCP tool descriptions (with a usage example each) from ~1,125 to ~818 context tokens per turn.
+- MCP server now negotiates protocol version: echoes supported client versions (2024-11-05, 2025-03-26, 2025-06-18), otherwise offers 2025-03-26.
+
 ### Fixed
 - Reject malformed manifest collections and entries instead of scanning them as an empty server.
 - Reject unsupported CLI output formats with exit code 2 before reading input or probing servers. The help text lists the formats available to each command.
