@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, type Dirent } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   TOOL_VERSION,
   analyzeSnapshot,
@@ -159,7 +159,27 @@ export function discoverMcpConfigPaths(cwd = process.cwd(), homeDir = homedir())
     candidates.push(join(homeDir, '.config', 'Claude', 'claude_desktop_config.json'));
   }
 
-  return candidates.filter((p) => existsSync(p));
+  return [...candidates.filter((p) => existsSync(p)), ...discoverContinueJsonConfigs(cwd)];
+}
+
+/**
+ * Continue picks up the JSON MCP configs (Claude Desktop, Cursor and Cline format) that are
+ * copied into the workspace's `.continue/mcpServers/` folder. Its YAML block files there are
+ * not JSON, so they are left out.
+ */
+function discoverContinueJsonConfigs(cwd: string): string[] {
+  const dir = join(cwd, '.continue', 'mcpServers');
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.json'))
+    .map((entry) => entry.name)
+    .sort()
+    .map((name) => join(dir, name));
 }
 
 export function identifyMcpConfigClient(
@@ -181,6 +201,9 @@ export function identifyMcpConfigClient(
   }
   if (abs === resolve(homeDir, '.gemini', 'settings.json')) {
     return 'Gemini CLI (~/.gemini/settings.json)';
+  }
+  if (dirname(abs) === resolve(cwd, '.continue', 'mcpServers')) {
+    return `Continue (.continue/mcpServers/${basename(abs)})`;
   }
   if (abs.toLowerCase().endsWith('claude_desktop_config.json')) return 'Claude Desktop';
   return 'MCP Config';
