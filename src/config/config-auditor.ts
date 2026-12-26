@@ -12,6 +12,7 @@ import {
 import { inspectHttpServer, type HttpTransportMode } from '../client/http-client.js';
 import { inspectStdioServer } from '../client/stdio-client.js';
 import { applyRulesetPolicy, resolveEffectiveAuditOptions } from '../ruleset.js';
+import { parseCodexTomlConfig } from './codex-toml.js';
 import type {
   AuditOptions,
   ConfigAuditReport,
@@ -147,6 +148,8 @@ export function discoverMcpConfigPaths(cwd = process.cwd(), homeDir = homedir())
     join(homeDir, '.codeium', 'windsurf', 'mcp_config.json'),
     join(cwd, '.gemini', 'settings.json'),
     join(homeDir, '.gemini', 'settings.json'),
+    join(cwd, '.codex', 'config.toml'),
+    join(homeDir, '.codex', 'config.toml'),
   ];
 
   if (process.platform === 'win32' && process.env.APPDATA) {
@@ -182,6 +185,12 @@ export function identifyMcpConfigClient(
   if (abs === resolve(homeDir, '.gemini', 'settings.json')) {
     return 'Gemini CLI (~/.gemini/settings.json)';
   }
+  if (abs === resolve(cwd, '.codex', 'config.toml')) {
+    return 'Codex CLI (project .codex/config.toml)';
+  }
+  if (abs === resolve(homeDir, '.codex', 'config.toml')) {
+    return 'Codex CLI (~/.codex/config.toml)';
+  }
   if (abs.toLowerCase().endsWith('claude_desktop_config.json')) return 'Claude Desktop';
   return 'MCP Config';
 }
@@ -199,12 +208,22 @@ export async function auditConfigFile(
   const absolutePath = resolve(configPath);
   const rawContent = readFileSync(absolutePath, 'utf8');
   let parsed: Record<string, unknown>;
-  try {
-    parsed = JSON.parse(rawContent) as Record<string, unknown>;
-  } catch (err) {
-    throw new Error(
-      `Invalid JSON in MCP config file "${absolutePath}": ${err instanceof Error ? err.message : String(err)}`,
-    );
+  if (absolutePath.toLowerCase().endsWith('.toml')) {
+    try {
+      parsed = parseCodexTomlConfig(rawContent);
+    } catch (err) {
+      throw new Error(
+        `Invalid TOML in MCP config file "${absolutePath}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  } else {
+    try {
+      parsed = JSON.parse(rawContent) as Record<string, unknown>;
+    } catch (err) {
+      throw new Error(
+        `Invalid JSON in MCP config file "${absolutePath}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   // Support both Claude/Cursor ("mcpServers") and VS Code ("servers") schemas
