@@ -259,7 +259,7 @@ Run `mcp-scope init` to generate a starter `mcp-scope.config.json` for rule seve
 ### Client Config Security (`CFG`)
 | Rule | Severity | Description |
 | --- | --- | --- |
-| `CFG-001` | CRITICAL | Hardcoded API key, token, or secret in `env` block |
+| `CFG-001` | CRITICAL | Hardcoded API key, token, or secret in `env`, `headers`, or command `args` (arguments are audit-only) |
 | `CFG-002` | MEDIUM | Unpinned `npx` package (missing explicit semver version) |
 | `CFG-003` | HIGH | Shell wrapper (`sh`, `bash`, `cmd`, `powershell`) used to launch server |
 | `CFG-004` | MEDIUM | Malformed server entry (missing both `command` and `url`) |

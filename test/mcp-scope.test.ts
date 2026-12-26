@@ -389,6 +389,43 @@ describe('stdio MCP client & live inspection', () => {
 });
 
 describe('offline manifest scanner & config auditor', () => {
+  it('reports secret arguments by index without exposing values in other findings', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcp-scope-args-'));
+    try {
+      const path = join(dir, 'mcp.json');
+      const key = 'synthetic-value-123456';
+      const token = 'ghp_' + 'a'.repeat(24);
+      const args = ['--api-key', key, '--token=another-synthetic-value', token];
+      writeFileSync(path, JSON.stringify({ mcpServers: { example: { command: 'npx', args } } }));
+      const report = await auditConfigFile(path, { failOn: 'critical' });
+      assert.equal(report.passed, false);
+      const targets = report.findings.filter(f => f.ruleId === 'CFG-001').map(f => f.target);
+      assert.deepEqual(targets.sort(), [1, 2, 3].map(i => `server:example.args[${i}]`));
+      for (const secret of [key, 'another-synthetic-value', token]) {
+        assert.ok(!JSON.stringify(report).includes(secret));
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores placeholder arguments, paths, short values and unrelated flags', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mcp-scope-args-'));
+    try {
+      const path = join(dir, 'mcp.json');
+      const args = [
+        '--api-key=${API_KEY}', '--token', '<your-token>', '--password', 'short',
+        '--port', '8080', '--verbose', '--token-file', 'config/credentials.txt',
+        '--secret', '/home/example/config.txt', '--token', '--another-long-option',
+      ];
+      writeFileSync(path, JSON.stringify({ servers: { example: { command: 'node', args } } }));
+      const report = await auditConfigFile(path, { failOn: 'critical' });
+      assert.ok(!report.findings.some(f => f.ruleId === 'CFG-001'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects malformed manifest collections and entries instead of reporting a clean scan', () => {
     const directory = mkdtempSync(join(tmpdir(), 'mcp-scope-invalid-manifest-'));
     const file = join(directory, 'manifest.json');

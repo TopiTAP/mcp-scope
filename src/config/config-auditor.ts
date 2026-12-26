@@ -28,7 +28,7 @@ export const CONFIG_RULES: RuleDefinition[] = [
     category: 'config',
     severity: 'critical',
     title: 'Hardcoded secret or API key in MCP config',
-    description: 'MCP config env blocks should use environment variable references instead of plaintext secrets.',
+    description: 'MCP config arguments, env blocks, and headers should use environment variable references instead of plaintext secrets.',
   },
   {
     id: 'CFG-002',
@@ -90,12 +90,29 @@ export function isHardcodedSecret(envKey: string, envValue: string): boolean {
   return false;
 }
 
+function isSecretArgument(args: string[], index: number): boolean {
+  const arg = args[index] ?? '';
+  if (isHardcodedSecret('', arg)) return true;
+
+  const split = arg.indexOf('=');
+  const inline = arg.startsWith('-') && split > 0;
+  const flag = inline ? arg.slice(0, split) : args[index - 1] ?? '';
+  const value = inline ? arg.slice(split + 1) : arg;
+  // A missing value must not turn the next option or a path into a secret.
+  if (!/^-{1,2}[\w-]+$/.test(flag) || value.startsWith('-')) return false;
+  if (/(?:file|path|dir|url)$/i.test(flag) || /^(?:[./~\\]|[a-z]:[\\/])/i.test(value)) return false;
+  return isHardcodedSecret(flag, value);
+}
+
 export function isUnpinnedNpxPackage(command: string, args: string[]): string | null {
   const base = command.replace(/^.*[/\\]/, '').toLowerCase();
   if (base !== 'npx' && base !== 'npx.cmd') return null;
 
-  const pkgArg = args.find((arg) => !arg.startsWith('-'));
-  if (!pkgArg) return null;
+  const pkgIndex = args.findIndex((arg) => !arg.startsWith('-'));
+  const pkgArg = args[pkgIndex];
+  // A flag value can be the first positional argument. Never print it as a
+  // package name or pass it to the version resolver.
+  if (!pkgArg || isSecretArgument(args, pkgIndex)) return null;
 
   // Scoped package: @scope/pkg@1.2.3 vs @scope/pkg or @scope/pkg@latest
   if (pkgArg.startsWith('@')) {
@@ -297,6 +314,18 @@ export async function auditConfigFile(
 
     if (hasCommand && entry.command) {
       const args = Array.isArray(entry.args) ? entry.args.map(String) : [];
+
+      for (const index of args.keys()) {
+        if (!isSecretArgument(args, index)) continue;
+        findings.push({
+          ruleId: 'CFG-001',
+          category: 'config',
+          severity: 'critical',
+          target: `server:${serverName}.args[${index}]`,
+          message: `Hardcoded secret detected in argument ${index} for server "${serverName}".`,
+          suggestion: 'Remove the secret from command arguments and use a secret manager or environment variable instead.',
+        });
+      }
 
       // CFG-002: Unpinned npx package
       const unpinned = isUnpinnedNpxPackage(entry.command, args);
