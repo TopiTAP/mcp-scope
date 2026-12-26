@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-26
+
 ### Added
 - `SCHEMA-011` flags empty enums, duplicate choices, and defaults outside the enum on top-level tool parameters.
 - GitHub Releases now get rich notes generated from the CHANGELOG section for the tag (`scripts/release-notes.mjs`); v0.7.1–v0.9.0 notes backfilled.
@@ -18,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Reject malformed manifest collections and entries instead of scanning them as an empty server.
 - Reject unsupported CLI output formats with exit code 2 before reading input or probing servers. The help text lists the formats available to each command.
+
+### Thanks
+- @AAD0098 — `SCHEMA-011` enum rule and CLI output-format validation.
+- @oijiqsoji — malformed manifest collections/entries are now rejected instead of scanned as empty.
+- @chenxiaokeng666-prog — worked-example documentation.
+- @wilsonccccc — TensorBlock MCP Index badge.
 
 ## [0.9.0] - 2026-12-20
 

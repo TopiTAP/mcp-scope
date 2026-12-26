@@ -128,11 +128,11 @@ npm install -D @ha282504/mcp-scope
 Real output — `mcp-scope` auditing itself (`mcp-scope inspect --max-tokens 1500 --fail-on low -- node dist/cli.js mcp`), trimmed:
 
 ```text
-mcp-scope v0.9.0  |  mcp-scope@0.9.0
+mcp-scope v0.10.0  |  mcp-scope@0.10.0
 ------------------------------------------------------------------------
   Health Score : 100/100 (Grade A)    Transport: stdio    Duration: 103ms
   Capabilities : 5 tools, 0 resources, 0 prompts
-  Token Cost   : ~1,125 tokens/turn (avg 225/tool, est. ~$10.13/mo @ 100 turns/day)
+  Token Cost   : ~818 tokens/turn (avg 164/tool, est. ~$7.36/mo @ 100 turns/day)
   Token Budget : OK (limit: 1,500)
   Findings     : 0 critical, 0 high, 0 medium, 0 low
 
@@ -300,7 +300,7 @@ Add `mcp-scope` as an MCP server (`io.github.TopiTAP/mcp-scope` in `server.json`
   "mcpServers": {
     "mcp-scope": {
       "command": "npx",
-      "args": ["-y", "@ha282504/mcp-scope@0.9.0", "mcp"]
+      "args": ["-y", "@ha282504/mcp-scope@0.10.0", "mcp"]
     }
   }
 }
@@ -361,7 +361,7 @@ steps:
       node-version: 22
 
   - name: Audit MCP server with mcp-scope
-    uses: TopiTAP/mcp-scope@v0.9.0
+    uses: TopiTAP/mcp-scope@v0.10.0
     with:
       mode: inspect
       command: node ./dist/server.js
@@ -394,6 +394,7 @@ steps:
 - [x] `v0.7.0` — `mcp-scope fix` & `doctor --fix` auto-remediation, `run_mcp_doctor` MCP tool, and automated GitHub Release workflow
 - [x] `v0.8.0` — MCP Registry auto-publish in the release workflow, Windsurf + Gemini CLI config discovery, and macOS CI
 - [x] `v0.9.0` — Baseline/drift (rug-pull) detection: `baseline` snapshots + `diff --baseline` DRIFT rules, richer MCP tool descriptions
+- [x] `v0.10.0` — Community release: SCHEMA-011 enum rule, manifest/CLI validation fixes, trimmed tool descriptions (~818 tokens/turn), MCP protocol-version negotiation
 
 ## Try it on Glama
 
