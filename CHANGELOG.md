@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.10.0] - 2026-12-26
 
 ### Added
+- `doctor` and `audit-config` discover Continue's JSON MCP configs in the workspace's `.continue/mcpServers/` folder and label them `Continue (.continue/mcpServers/<file>)`. Continue's YAML block files there are not read.
 - `SCHEMA-011` flags empty enums, duplicate choices, and defaults outside the enum on top-level tool parameters.
 - GitHub Releases now get rich notes generated from the CHANGELOG section for the tag (`scripts/release-notes.mjs`); v0.7.1–v0.9.0 notes backfilled.
 

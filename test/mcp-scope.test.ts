@@ -1486,6 +1486,52 @@ describe('mcp-scope doctor & Official MCP Registry readiness', () => {
     }
   });
 
+  it('discovers Continue JSON configs in .continue/mcpServers and labels them', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'mcp-scope-continue-'));
+    const cwd = join(tmpRoot, 'workspace');
+    const home = join(tmpRoot, 'home');
+    const continueDir = join(cwd, '.continue', 'mcpServers');
+    const continuePath = join(continueDir, 'mcp.json');
+    mkdirSync(continueDir, { recursive: true });
+    mkdirSync(home, { recursive: true });
+
+    try {
+      writeFileSync(
+        continuePath,
+        JSON.stringify({
+          mcpServers: {
+            continue_memory: {
+              command: 'npx',
+              args: ['-y', '@modelcontextprotocol/server-memory'],
+            },
+          },
+        }),
+      );
+      // Continue's YAML block files are not JSON, and a folder is not a config file.
+      writeFileSync(join(continueDir, 'playwright-mcp.yaml'), 'name: Playwright\nversion: 0.0.1\nschema: v1\n');
+      mkdirSync(join(continueDir, 'nested.json'));
+
+      const discovered = discoverMcpConfigPaths(cwd, home);
+      assert.deepEqual(
+        discovered.filter((p) => p.startsWith(cwd)),
+        [continuePath],
+      );
+      assert.equal(
+        identifyMcpConfigClient(continuePath, cwd, home),
+        'Continue (.continue/mcpServers/mcp.json)',
+      );
+
+      const report = await auditConfigFile(continuePath);
+      assert.equal(report.servers[0]?.name, 'continue_memory');
+      assert.ok(report.findings.some((f) => f.ruleId === 'CFG-002'));
+
+      const doctorReport = await runDoctor({ cwd, homeDir: home, skipBinaryChecks: true });
+      assert.ok(doctorReport.checklist.some((item) => item.ruleId === 'CFG-002'));
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('flags CFG-005 for insecure Windsurf serverUrl and live-probes httpUrl/serverUrl entries', async () => {
     const tmpRoot = mkdtempSync(join(tmpdir(), 'mcp-scope-alias-live-'));
     const cwd = join(tmpRoot, 'workspace');
