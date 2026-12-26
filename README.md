@@ -19,7 +19,7 @@ Audit any MCP server in one command: how many context tokens it burns every turn
 - **Profile Context Token Bloat** — see exactly how many tokens each MCP server and tool injects into every LLM turn (plus estimated monthly API cost).
 - **Lint MCP Schemas & Annotations** — catch broken JSON Schemas, missing parameter descriptions, deep nesting, and missing safety hints (`readOnlyHint`, `destructiveHint`).
 - **Detect Tool Poisoning & Prompt Injection** — flag hidden/invisible Unicode characters (zero-width, BiDi, Unicode Tag block), instruction overrides, sensitive credential path references, and covert exfiltration directives.
-- **Audit MCP Client Configs** — scan `claude_desktop_config.json`, `.mcp.json`, Cursor, VS Code, Windsurf, Gemini CLI, and Continue configs for hardcoded API keys, unpinned `npx` packages, and shell wrappers.
+- **Audit MCP Client Configs** — scan `claude_desktop_config.json`, `.mcp.json`, Cursor, VS Code, Windsurf, Gemini CLI, and Continue configs for hardcoded API keys, unpinned `npx`, `uvx` or `bunx` packages, and shell wrappers.
 - **Detect Baseline Drift (Rug-Pulls)** — snapshot a server's tools into a versioned baseline, then flag added/removed tools, changed descriptions or schemas, and token growth on later versions (`baseline` + `diff --baseline`, new in v0.9.0).
 - **Gate CI Pipelines** — output terminal tables, JSON, GitHub PR Markdown, or **SARIF 2.1.0** (for GitHub Code Scanning) with `--max-tokens` and `--fail-on` exit codes.
 
@@ -260,7 +260,7 @@ Run `mcp-scope init` to generate a starter `mcp-scope.config.json` for rule seve
 | Rule | Severity | Description |
 | --- | --- | --- |
 | `CFG-001` | CRITICAL | Hardcoded API key, token, or secret in `env`, `headers`, or command `args` (arguments are audit-only) |
-| `CFG-002` | MEDIUM | Unpinned `npx` package (missing explicit semver version) |
+| `CFG-002` | MEDIUM | Unpinned `npx`, `uvx` or `bunx` package. Pin with `uvx --from pkg==1.2.3 cmd` or `bunx pkg@1.2.3`. Automatic pinning is limited to `npx`. |
 | `CFG-003` | HIGH | Shell wrapper (`sh`, `bash`, `cmd`, `powershell`) used to launch server |
 | `CFG-004` | MEDIUM | Malformed server entry (missing both `command` and `url`) |
 | `CFG-005` | MEDIUM | Unencrypted `http://` remote MCP server (non-localhost) |

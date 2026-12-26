@@ -4,6 +4,7 @@ import {
   isHardcodedSecret,
   isLocalhostUrl,
   isUnpinnedNpxPackage,
+  unpinnedRunnerPackage,
 } from './config/config-auditor.js';
 import type { McpConfigServerEntry, OutputFormat } from './types.js';
 import { TOOL_VERSION } from './version.js';
@@ -193,6 +194,12 @@ export async function fixMcpConfigFile(
     // CFG-002: Pin unpinned npx packages when pinVersions is enabled
     if (typeof entry.command === 'string' && Array.isArray(entry.args)) {
       const args = entry.args.map(String);
+      const other = unpinnedRunnerPackage(entry.command, args);
+      if (other) {
+        skippedNotes.push(
+          `Skipped ${other.runner} package "${other.name}" in "${serverName}": automatic pinning is npx-only. Pin manually with ${other.example}.`,
+        );
+      }
       const unpinned = isUnpinnedNpxPackage(entry.command, args);
       if (unpinned) {
         if (shouldPin) {

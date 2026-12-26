@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `doctor` and `audit-config` discover Continue's JSON MCP configs in the workspace's `.continue/mcpServers/` folder and label them `Continue (.continue/mcpServers/<file>)`. Continue's YAML block files there are not read.
 - `CFG-001` reports hardcoded secrets in server arguments by index without printing their values.
+- `CFG-002` checks `uvx` and `bunx` package versions and reports manual pinning instructions in `fix`.
 
 ## [0.10.0] - 2026-12-26
 

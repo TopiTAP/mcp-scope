@@ -34,8 +34,8 @@ export const CONFIG_RULES: RuleDefinition[] = [
     id: 'CFG-002',
     category: 'config',
     severity: 'medium',
-    title: 'Unpinned npx package in MCP server config',
-    description: 'Running npx without an explicit version pin risks unexpected supply-chain or schema changes.',
+    title: 'Unpinned runner package in MCP server config',
+    description: 'Running npx, uvx or bunx without an explicit version pin risks unexpected supply-chain or schema changes.',
   },
   {
     id: 'CFG-003',
@@ -130,6 +130,47 @@ export function isUnpinnedNpxPackage(command: string, args: string[]): string | 
     return pkgArg;
   }
   return null;
+}
+
+function runnerSpec(runner: 'uvx' | 'bunx', args: string[]): string | undefined {
+  const selectors = runner === 'uvx' ? ['--from'] : ['--package', '-p'];
+  const takesValue = runner === 'uvx'
+    ? ['--python', '-p', '--with', '--with-requirements', '--index', '--index-url',
+       '--extra-index-url', '--default-index', '--directory', '--cache-dir', '--config-file']
+    : ['--cwd', '--config', '--registry'];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--') return args[i + 1];
+    if (!arg.startsWith('-')) return arg; // Later flags belong to the server.
+    if (selectors.includes(arg)) return args[i + 1];
+    if (selectors.some((flag) => arg.startsWith(flag + '='))) return arg.slice(arg.indexOf('=') + 1);
+    if (takesValue.includes(arg)) i++;
+  }
+  return undefined;
+}
+
+export function unpinnedRunnerPackage(command: string, args: string[]) {
+  const runner = command.replace(/^.*[/\\]/, '').toLowerCase().replace(/\.(cmd|exe)$/, '');
+  if (runner !== 'uvx' && runner !== 'bunx') return null;
+  const spec = runnerSpec(runner, args)?.trim();
+  if (!spec) return null;
+
+  // Only report registry package names. Paths and direct URLs can contain credentials.
+  if (runner === 'uvx') {
+    const match = /^([\w.-]+(?:\[[\w.,-]+\])?)\s*(?:(@|[=<>!~]+)\s*([\w.*+!,<>=~-]+))?$/.exec(spec);
+    if (!match || spec.startsWith('.')) return null;
+    const [, name = '', op, version] = match;
+    if ((op === '@' || op === '==') && version && /^v?(?:\d+!)?\d+(?:\.\d+)*(?:[.-]?(?:a|b|rc|post|dev|alpha|beta|pre|preview)\d*){0,3}(?:\+[\w.-]+)?$/i.test(version)) {
+      return null;
+    }
+    return { runner, name, example: '--from ' + name + '==1.0.0' };
+  }
+
+  const match = /^((?:@[\w.-]+\/)?[\w.-]+)(?:@([^/:]+))?$/.exec(spec);
+  if (!match || spec.startsWith('.')) return null;
+  const [, name = '', version] = match;
+  if (version && /^v?\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(version)) return null;
+  return { runner, name, example: name + '@1.0.0' };
 }
 
 export function isLocalhostUrl(rawUrl: string): boolean {
@@ -337,6 +378,17 @@ export async function auditConfigFile(
           target: `server:${serverName}`,
           message: `Unpinned npx package "${unpinned}" in server "${serverName}".`,
           suggestion: `Pin an explicit semver version (e.g., "${unpinned.replace(/@(latest|next|canary)$/i, '')}@1.0.0") to prevent unexpected tool changes.`,
+        });
+      }
+      const runnerPin = unpinnedRunnerPackage(entry.command, args);
+      if (runnerPin) {
+        findings.push({
+          ruleId: 'CFG-002',
+          category: 'config',
+          severity: 'medium',
+          target: `server:${serverName}`,
+          message: `Unpinned ${runnerPin.runner} package "${runnerPin.name}" in server "${serverName}".`,
+          suggestion: `Pin an exact version with ${runnerPin.runner} (e.g., "${runnerPin.example}").`,
         });
       }
 

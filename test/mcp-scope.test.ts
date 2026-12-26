@@ -484,6 +484,53 @@ describe('offline manifest scanner & config auditor', () => {
     assert.equal(report.grade, 'A');
   });
 
+  it('checks uvx and bunx package selectors without mistaking server options for packages', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'runner-pins-'));
+    const path = join(dir, '.mcp.json');
+    try {
+      const mcpServers = {
+        bare: { command: 'uvx', args: ['--quiet', 'fetch', '--from', 'ignored'] },
+        from: { command: '/bin/uvx', args: ['--python', '3.12', '--from', 'tools[cli]>=2', 'run'] },
+        bun: { command: 'bunx', args: ['--bun', '@scope/pkg@latest'] },
+        alias: { command: 'bunx', args: ['-p', 'typescript', 'tsc'] },
+        exact: { command: 'uvx', args: ['fetch@1.2.3'] },
+        python: { command: 'uvx', args: ['--from=tools[cli]==1.2.3', 'run'] },
+        direct: { command: 'uvx', args: ['fetch==1.2.3'] },
+        scoped: { command: 'bunx', args: ['--package', '@scope/pkg@1.2.3', 'run'] },
+        pinned: { command: 'bunx', args: ['pkg@1.0.0-beta.2'] },
+      };
+      writeFileSync(path, JSON.stringify({ mcpServers }));
+      const report = await auditConfigFile(path);
+      const hits = report.findings.filter((f) => f.ruleId === 'CFG-002');
+      assert.deepEqual(hits.map((f) => f.target).sort(), ['server:alias', 'server:bare', 'server:bun', 'server:from']);
+      assert.ok(hits.some((f) => f.suggestion?.includes('tools[cli]==1.0.0')));
+      assert.ok(hits.some((f) => f.suggestion?.includes('@scope/pkg@1.0.0')));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips uvx and bunx without any registry lookup during pinning', async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'manual-pins-'));
+    const path = join(dir, '.mcp.json');
+    const lookup = t.mock.method(globalThis, 'fetch', async () => { throw new Error('unexpected lookup'); });
+    try {
+      const original = JSON.stringify({ mcpServers: {
+        py: { command: 'uvx', args: ['--from', 'fetch', 'run'] },
+        js: { command: 'bunx', args: ['pkg'] },
+      } });
+      writeFileSync(path, original);
+      const report = await fixMcpConfigFile(path, { dryRun: true, pinVersions: true });
+      assert.equal(lookup.mock.callCount(), 0);
+      assert.equal(report.modified, false);
+      assert.equal(readFileSync(path, 'utf8'), original);
+      assert.ok(report.skippedNotes.some((note) => note.includes('uvx') && note.includes('fetch==')));
+      assert.ok(report.skippedNotes.some((note) => note.includes('bunx') && note.includes('pkg@')));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('audits MCP config for hardcoded secrets, unpinned npx, shell wrapper, and HTTP URL', async () => {
     const report = await auditConfigFile(SAMPLE_CONFIG, { failOn: 'high' });
     assert.equal(report.servers.length, 4);
