@@ -12,6 +12,7 @@ function buildSarifLog(
   findings: Finding[],
   artifactUri: string,
   extraRules: RuleDefinition[] = [],
+  coverage?: unknown,
 ): string {
   const allRules = [...CORE_RULES, ...CONFIG_RULES, ...extraRules];
   const ruleMap = new Map(allRules.map((r) => [r.id, r]));
@@ -21,6 +22,7 @@ function buildSarifLog(
     version: '2.1.0',
     runs: [
       {
+        ...(coverage ? { properties: { coverage } } : {}),
         tool: {
           driver: {
             name: 'mcp-scope',
@@ -80,7 +82,9 @@ function buildSarifLog(
 }
 
 export function formatSarifAuditReport(report: AuditReport): string {
-  return buildSarifLog(report.findings, report.source, report.customRules ?? []);
+  return buildSarifLog(report.findings, report.source, report.customRules ?? [], report.coverage ?? {
+    assessed: ['tool, resource, and prompt metadata'], notAssessed: ['runtime behavior and retrieved content'], findingClassification: 'heuristic',
+  });
 }
 
 export function formatSarifConfigReport(report: ConfigAuditReport): string {

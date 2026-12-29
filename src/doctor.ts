@@ -85,23 +85,41 @@ export interface DoctorOptions extends AuditOptions {
   homeDir?: string;
   configPaths?: string[];
   live?: boolean;
+  allowExecution?: boolean;
   timeoutMs?: number;
+  maxMessageBytes?: number;
+  allowUnsafeDestinations?: boolean;
+  allowRedirects?: boolean;
+  blockPrivateDestinations?: boolean;
   skipBinaryChecks?: boolean;
 }
 
+export function resolveWindowsNodeCli(
+  cmd: string,
+  pathValue = process.env.PATH ?? process.env.Path ?? '',
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  if (platform !== 'win32') return undefined;
+  for (const directory of pathValue.split(';').filter(Boolean)) {
+    const wrapper = resolve(directory, `${cmd}.cmd`);
+    if (!existsSync(wrapper)) continue;
+    const cli = resolve(directory, 'node_modules', 'npm', 'bin', `${cmd}-cli.js`);
+    if (existsSync(cli)) return cli;
+  }
+  return undefined;
+}
+
 function checkBinaryVersion(cmd: string): { ok: boolean; version?: string; error?: string } {
-  const result =
-    process.platform === 'win32'
-      ? spawnSync('cmd.exe', ['/d', '/s', '/c', `${cmd} --version`], {
-          encoding: 'utf8',
-          timeout: 5000,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        })
-      : spawnSync(cmd, ['--version'], {
-          encoding: 'utf8',
-          timeout: 5000,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
+  const windowsCli = resolveWindowsNodeCli(cmd);
+  const executable = process.platform === 'win32' ? (windowsCli ? process.execPath : '') : cmd;
+  const args = process.platform === 'win32' ? (windowsCli ? [windowsCli, '--version'] : []) : ['--version'];
+  if (!executable) return { ok: false, error: `${cmd}.cmd found but its npm CLI script could not be resolved safely` };
+  const result = spawnSync(executable, args, {
+    encoding: 'utf8',
+    timeout: 5000,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
   if (result.error) {
     return { ok: false, error: result.error.message };
   }
@@ -222,7 +240,12 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
         // Defer combined maxTokens budget evaluation to doctor summary across all configs
         maxTokens: undefined,
         live: options.live,
+        allowExecution: options.allowExecution,
         timeoutMs: options.timeoutMs,
+        maxMessageBytes: options.maxMessageBytes,
+        allowUnsafeDestinations: options.allowUnsafeDestinations,
+        allowRedirects: options.allowRedirects,
+        blockPrivateDestinations: options.blockPrivateDestinations,
       });
 
       configs.push({ client, configPath, report });

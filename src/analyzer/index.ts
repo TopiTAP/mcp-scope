@@ -152,6 +152,13 @@ export function analyzeSnapshot(
       resources: snapshot.resources.length,
       prompts: snapshot.prompts.length,
     },
+    coverage: {
+      assessed: ['tool definitions (all fields)', 'input and output schemas', 'tool annotations and metadata', 'resource definitions (all fields)', 'prompt definitions, arguments, and metadata', 'configuration (when using config audit)'],
+      notAssessed: ['complete JSON Schema validation (references and conditional schemas)', 'resource or prompt contents', 'server source code', 'runtime behavior', 'external service state'],
+      ...(snapshot.incompleteReasons?.length ? { incompleteReasons: snapshot.incompleteReasons } : {}),
+      contentFetched: false,
+      findingClassification: 'heuristic',
+    },
     tokens: profile,
     findings,
     severityCounts,

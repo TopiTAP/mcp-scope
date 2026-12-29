@@ -10,6 +10,71 @@ import {
 import { formatAuditReport, formatConfigReport, formatDoctorReport } from './reporters/index.js';
 import type { McpTool } from './types.js';
 import { TOOL_VERSION } from './version.js';
+import { LEGACY_PROTOCOL_VERSIONS, MCP_META, MODERN_PROTOCOL_VERSION, isLegacyVersion, isRecord } from './client/common.js';
+import { redactSensitiveText } from './redaction.js';
+
+const SERVER_INFO = { name: 'mcp-scope', version: TOOL_VERSION };
+const SERVER_CAPABILITIES = { tools: {} };
+const CACHE_HINTS = { ttlMs: 0, cacheScope: 'public' };
+
+const httpProbeProperties = {
+  allowUnsafeDestinations: {
+    type: 'boolean',
+    description: 'Allow loopback, link-local, and known metadata HTTP targets.',
+  },
+  allowRedirects: {
+    type: 'boolean',
+    description: 'Allow HTTP redirects subject to destination checks.',
+  },
+  blockPrivateDestinations: {
+    type: 'boolean',
+    description: 'Block other private-network HTTP targets.',
+  },
+};
+
+const MAX_TOOL_STRING_LENGTH = 4096;
+const MAX_TOOL_ARGS = 256;
+const MAX_TOOL_TOKEN_BUDGET = 10_000_000;
+
+export function validateMcpToolArguments(name: string, args: Record<string, unknown>): string | undefined {
+  const allowed: Record<string, Set<string>> = {
+    audit_mcp_config: new Set(['configPath', 'live', 'allowExecution', 'allowUnsafeDestinations', 'allowRedirects', 'blockPrivateDestinations']),
+    inspect_mcp_server: new Set(['url', 'command', 'args', 'allowExecution', 'maxTokens', 'allowUnsafeDestinations', 'allowRedirects', 'blockPrivateDestinations']),
+    scan_mcp_manifest: new Set(['manifestPath', 'maxTokens']),
+    list_mcp_scope_rules: new Set(),
+    run_mcp_doctor: new Set(['live', 'allowExecution', 'allowUnsafeDestinations', 'allowRedirects', 'blockPrivateDestinations']),
+  };
+  const fields = allowed[name];
+  if (!fields) return `Unknown tool: ${name}`;
+  const unknown = Object.keys(args).find((key) => !fields.has(key));
+  if (unknown) return `Unexpected argument: ${unknown}`;
+  for (const key of ['configPath', 'manifestPath', 'url', 'command'] as const) {
+    const value = args[key];
+    if (value !== undefined && (typeof value !== 'string' || value.length === 0 || value.length > MAX_TOOL_STRING_LENGTH || value.includes('\0'))) return `${key} must be a non-empty string of at most ${MAX_TOOL_STRING_LENGTH} characters without NUL characters.`;
+  }
+  for (const key of ['live', 'allowExecution', 'allowUnsafeDestinations', 'allowRedirects', 'blockPrivateDestinations'] as const) {
+    if (args[key] !== undefined && typeof args[key] !== 'boolean') return `${key} must be a boolean.`;
+  }
+  if (args.args !== undefined && (!Array.isArray(args.args) || args.args.length > MAX_TOOL_ARGS || args.args.some((value) => typeof value !== 'string' || value.length > MAX_TOOL_STRING_LENGTH || value.includes('\0')))) return `args must contain at most ${MAX_TOOL_ARGS} strings of at most ${MAX_TOOL_STRING_LENGTH} characters each.`;
+  if (args.maxTokens !== undefined && (typeof args.maxTokens !== 'number' || !Number.isSafeInteger(args.maxTokens) || args.maxTokens < 0 || args.maxTokens > MAX_TOOL_TOKEN_BUDGET)) return `maxTokens must be a safe integer between 0 and ${MAX_TOOL_TOKEN_BUDGET}.`;
+  if (name === 'scan_mcp_manifest' && typeof args.manifestPath !== 'string') return 'manifestPath is required.';
+  if (name === 'inspect_mcp_server') {
+    const hasUrl = typeof args.url === 'string' && args.url.trim().length > 0;
+    const hasCommand = typeof args.command === 'string' && args.command.trim().length > 0;
+    if (hasUrl === hasCommand) return 'Provide exactly one of "url" or "command".';
+    if (hasUrl && args.args !== undefined) return 'args can only be supplied with command.';
+    if (hasUrl && (!/^https?:\/\//i.test(args.url as string) || !URL.canParse(args.url as string))) return 'url must be a valid absolute http:// or https:// URL.';
+  }
+  return undefined;
+}
+
+function httpProbeOptions(args: Record<string, unknown>) {
+  return {
+    allowUnsafeDestinations: args.allowUnsafeDestinations === true,
+    allowRedirects: args.allowRedirects === true,
+    blockPrivateDestinations: args.blockPrivateDestinations === true,
+  };
+}
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -29,13 +94,21 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
       properties: {
         configPath: {
           type: 'string',
+          minLength: 1,
+          maxLength: MAX_TOOL_STRING_LENGTH,
           description: 'Config file path; omitted = auto-discover first local config.',
         },
         live: {
           type: 'boolean',
-          description: 'Also probe enabled servers live. Default false.',
+          description: 'Also contact enabled HTTP/SSE servers. Default false.',
         },
+        allowExecution: {
+          type: 'boolean',
+          description: 'Allow the live audit to launch configured stdio commands. They run with caller permissions.',
+        },
+        ...httpProbeProperties,
       },
+      additionalProperties: false,
     },
     annotations: {
       readOnlyHint: true,
@@ -48,28 +121,42 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     name: 'inspect_mcp_server',
     title: 'Inspect MCP Server',
     description:
-      'Inspect a live MCP server (stdio or HTTP/SSE) for token bloat, schema issues, and tool-poisoning risks. Only handshake + tools/list, writes nothing, but the spawned command runs with your permissions — inspect only trusted servers. Returns Markdown report. Example: inspect_mcp_server with command "npx", args ["-y", "some-server"].',
+      'Inspect a live MCP server for token, schema, and security risks. HTTP contacts the supplied URL; stdio launches a command and requires allowExecution=true.',
     inputSchema: {
       type: 'object',
       properties: {
         url: {
           type: 'string',
-          description: 'Remote server URL (http/https). Provide this or command.',
+          minLength: 1,
+          maxLength: MAX_TOOL_STRING_LENGTH,
+          description: 'HTTP(S) server URL. Use instead of command.',
         },
         command: {
           type: 'string',
-          description: 'Stdio executable to spawn, e.g. "npx". Provide this or url.',
+          minLength: 1,
+          maxLength: MAX_TOOL_STRING_LENGTH,
+          description: 'Stdio executable. Use instead of url.',
         },
         args: {
           type: 'array',
-          items: { type: 'string' },
-          description: 'Arguments for the stdio command, e.g. ["./dist/server.js"].',
+          maxItems: MAX_TOOL_ARGS,
+          items: { type: 'string', maxLength: MAX_TOOL_STRING_LENGTH },
+          description: 'Stdio command arguments.',
+        },
+        allowExecution: {
+          type: 'boolean',
+          description: 'Required to launch a stdio command; runs with caller permissions.',
         },
         maxTokens: {
           type: 'integer',
+          minimum: 0,
+          maximum: MAX_TOOL_TOKEN_BUDGET,
           description: 'Total token budget, e.g. 3000; omitted = none.',
         },
+        ...httpProbeProperties,
       },
+      additionalProperties: false,
+      allOf: [{ oneOf: [{ required: ['url'], not: { required: ['command'] } }, { required: ['command'], not: { required: ['url'] } }] }],
     },
     annotations: {
       readOnlyHint: true,
@@ -88,13 +175,18 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
       properties: {
         manifestPath: {
           type: 'string',
+          minLength: 1,
+          maxLength: MAX_TOOL_STRING_LENGTH,
           description: 'Path to tools/list JSON manifest, e.g. "./tools.json".',
         },
         maxTokens: {
           type: 'integer',
+          minimum: 0,
+          maximum: MAX_TOOL_TOKEN_BUDGET,
           description: 'Total token budget, e.g. 3000; omitted = none.',
         },
       },
+      additionalProperties: false,
       required: ['manifestPath'],
     },
     annotations: {
@@ -112,6 +204,7 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     inputSchema: {
       type: 'object',
       properties: {},
+      additionalProperties: false,
     },
     annotations: {
       readOnlyHint: true,
@@ -124,7 +217,7 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     name: 'run_mcp_doctor',
     title: 'Run MCP Doctor',
     description:
-      'Health-check local Node/npm/npx and audit all discovered MCP configs, with a prioritized fix checklist. Read-only, no auto-fixes; live probes enabled servers. Returns Markdown report. Example: run_mcp_doctor with live false.',
+      'Health-check local Node/npm/npx and audit discovered MCP configs. With live=true, contacts enabled HTTP/SSE servers; stdio commands require allowExecution=true and run with caller permissions. Returns Markdown report.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -132,7 +225,13 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
           type: 'boolean',
           description: 'Also probe enabled servers live. Default false.',
         },
+        allowExecution: {
+          type: 'boolean',
+          description: 'Allow live probes to launch configured stdio commands. Runs with caller permissions.',
+        },
+        ...httpProbeProperties,
       },
+      additionalProperties: false,
     },
     annotations: {
       readOnlyHint: true,
@@ -148,6 +247,8 @@ async function handleToolCall(
   args: Record<string, unknown>,
 ): Promise<{ content: Array<{ type: 'text'; text: string }>; isError?: boolean }> {
   try {
+    const validationError = validateMcpToolArguments(name, args);
+    if (validationError) return { isError: true, content: [{ type: 'text', text: validationError }] };
     if (name === 'list_mcp_scope_rules') {
       return {
         content: [{ type: 'text', text: JSON.stringify(ALL_RULES, null, 2) }],
@@ -156,7 +257,7 @@ async function handleToolCall(
 
     if (name === 'run_mcp_doctor') {
       const live = Boolean(args.live);
-      const report = await runDoctor({ live });
+      const report = await runDoctor({ live, allowExecution: args.allowExecution === true, ...httpProbeOptions(args) });
       return {
         content: [{ type: 'text', text: formatDoctorReport(report, 'markdown') }],
       };
@@ -190,7 +291,11 @@ async function handleToolCall(
         configPath = discovered[0]!;
       }
       const live = Boolean(args.live);
-      const report = await auditConfigFile(configPath, { live });
+      const report = await auditConfigFile(configPath, {
+        live,
+        allowExecution: args.allowExecution === true,
+        ...httpProbeOptions(args),
+      });
       return {
         content: [{ type: 'text', text: formatConfigReport(report, 'markdown') }],
       };
@@ -202,12 +307,18 @@ async function handleToolCall(
       const command = typeof args.command === 'string' ? args.command.trim() : '';
 
       if (url) {
-        const report = await inspectAndAuditHttp({ url }, { maxTokens });
+        const report = await inspectAndAuditHttp({ url, ...httpProbeOptions(args) }, { maxTokens });
         return {
           content: [{ type: 'text', text: formatAuditReport(report, 'markdown') }],
         };
       }
       if (command) {
+        if (args.allowExecution !== true) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: 'Stdio inspection launches a local process. Set allowExecution=true only for a trusted command.' }],
+          };
+        }
         const cmdArgs = Array.isArray(args.args) ? args.args.map(String) : [];
         const report = await inspectAndAuditStdio({ command, args: cmdArgs }, { maxTokens });
         return {
@@ -227,12 +338,12 @@ async function handleToolCall(
   } catch (err) {
     return {
       isError: true,
-      content: [{ type: 'text', text: err instanceof Error ? err.message : String(err) }],
+      content: [{ type: 'text', text: redactSensitiveText(err instanceof Error ? err.message : String(err)) }],
     };
   }
 }
 
-function writeResponse(id: number | string | null, result?: unknown, error?: { code: number; message: string }): void {
+function writeResponse(id: number | string | null, result?: unknown, error?: { code: number; message: string; data?: unknown }): void {
   const payload = error
     ? { jsonrpc: '2.0', id, error }
     : { jsonrpc: '2.0', id, result };
@@ -242,6 +353,8 @@ function writeResponse(id: number | string | null, result?: unknown, error?: { c
 export function startMcpScopeServer(): Promise<void> {
   return new Promise<void>((resolve) => {
     let buffer = Buffer.alloc(0);
+    let legacyState: 'new' | 'initialized' | 'ready' = 'new';
+    const inFlight = new Map<number | string, { cancelled: boolean }>();
 
     const dispatchMessage = async (raw: string) => {
       let req: JsonRpcRequest;
@@ -250,58 +363,84 @@ export function startMcpScopeServer(): Promise<void> {
       } catch {
         return;
       }
-      if (!req || typeof req.method !== 'string') return;
-      const hasId = req.id !== undefined && req.id !== null;
-
-      if (req.method === 'initialize') {
-        if (hasId) {
-          // Negotiate: echo the client's version when we support it, else
-          // offer our latest verified version for the client to accept/reject.
-          const SUPPORTED = ['2024-11-05', '2025-03-26', '2025-06-18'];
-          const requested = req.params?.protocolVersion;
-          const protocolVersion =
-            typeof requested === 'string' && SUPPORTED.includes(requested) ? requested : '2025-03-26';
-          writeResponse(req.id!, {
-            protocolVersion,
-            serverInfo: {
-              name: 'mcp-scope',
-              version: TOOL_VERSION,
-            },
-            capabilities: {
-              tools: {},
-            },
-          });
+      if (!req || req.jsonrpc !== '2.0' || typeof req.method !== 'string') return;
+      if (req.id === undefined) {
+        if (req.method === 'notifications/initialized' && legacyState === 'initialized') legacyState = 'ready';
+        if (req.method === 'notifications/cancelled') {
+          const id = req.params?.requestId;
+          const call = typeof id === 'string' || typeof id === 'number' ? inFlight.get(id) : undefined;
+          if (call) call.cancelled = true;
         }
         return;
       }
+      const id = req.id;
+      if (typeof id !== 'string' && (typeof id !== 'number' || !Number.isInteger(id))) return;
+      if (inFlight.has(id)) return;
+      const meta = req.params?._meta;
+      const modern = req.method === 'server/discover' || (isRecord(meta) && Object.hasOwn(meta, MCP_META.version));
+      const fail = (code: number, message: string, data?: unknown) => writeResponse(id, undefined, { code, message, data });
+      const complete = (result: Record<string, unknown>) => writeResponse(id, modern ? {
+        ...result, resultType: 'complete', _meta: { [MCP_META.serverInfo]: SERVER_INFO },
+      } : result);
 
-      if (req.method === 'notifications/initialized') {
-        return;
-      }
-
-      if (req.method === 'ping') {
-        if (hasId) writeResponse(req.id!, {});
-        return;
-      }
-
-      if (req.method === 'tools/list') {
-        if (hasId) writeResponse(req.id!, { tools: MCP_SCOPE_SERVER_TOOLS });
-        return;
-      }
-
-      if (req.method === 'tools/call') {
-        const toolName = String(req.params?.name ?? '');
-        const toolArgs = (req.params?.arguments as Record<string, unknown> | undefined) ?? {};
-        const result = await handleToolCall(toolName, toolArgs);
-        if (hasId) writeResponse(req.id!, result);
-        return;
-      }
-
-      if (hasId) {
-        writeResponse(req.id!, undefined, {
-          code: -32601,
-          message: `Method not found: ${req.method}`,
+      if (modern) {
+        if (!isRecord(meta) || typeof meta[MCP_META.version] !== 'string' || !isRecord(meta[MCP_META.clientCapabilities])) {
+          fail(-32602, 'MCP request requires protocolVersion and clientCapabilities in _meta');
+          return;
+        }
+        const requested = meta[MCP_META.version];
+        if (requested !== MODERN_PROTOCOL_VERSION) {
+          fail(-32022, 'Unsupported protocol version', { requested, supported: [MODERN_PROTOCOL_VERSION] });
+          return;
+        }
+      } else if (req.method === 'initialize') {
+        const requested = req.params?.protocolVersion;
+        if (typeof requested !== 'string' || !isRecord(req.params?.capabilities) || !isRecord(req.params?.clientInfo)) {
+          fail(-32602, 'initialize requires protocolVersion, capabilities, and clientInfo');
+          return;
+        }
+        legacyState = 'initialized';
+        complete({
+          protocolVersion: isLegacyVersion(requested) ? requested : '2025-03-26',
+          serverInfo: SERVER_INFO,
+          capabilities: SERVER_CAPABILITIES,
         });
+        return;
+      }
+
+      if (req.method === 'server/discover') {
+        complete({ supportedVersions: [MODERN_PROTOCOL_VERSION, ...LEGACY_PROTOCOL_VERSIONS], capabilities: SERVER_CAPABILITIES, ...CACHE_HINTS });
+      } else if (!modern && req.method === 'ping') {
+        complete({});
+      } else if (!modern && legacyState !== 'ready') {
+        fail(-32600, 'MCP request requires legacy initialization or modern per-request metadata');
+      } else if (req.method === 'tools/list') {
+        if (req.params?.cursor !== undefined) {
+          fail(-32602, 'Invalid tools/list cursor: this list has only one page');
+          return;
+        }
+        complete({ tools: MCP_SCOPE_SERVER_TOOLS, ...(modern ? CACHE_HINTS : {}) });
+      } else if (req.method === 'tools/call') {
+        const toolName = req.params?.name;
+        const toolArgs = req.params?.arguments;
+        if (typeof toolName !== 'string' || (toolArgs !== undefined && !isRecord(toolArgs))) {
+          fail(-32602, 'tools/call requires a tool name and optional arguments object');
+          return;
+        }
+        if (modern && !MCP_SCOPE_SERVER_TOOLS.some((tool) => tool.name === toolName)) {
+          fail(-32602, 'Unknown tool');
+          return;
+        }
+        const call = { cancelled: false };
+        inFlight.set(id, call);
+        try {
+          const result = await handleToolCall(toolName, toolArgs ?? {});
+          if (!call.cancelled) complete(result);
+        } finally {
+          inFlight.delete(id);
+        }
+      } else {
+        fail(-32601, 'Method not found');
       }
     };
 

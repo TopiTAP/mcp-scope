@@ -1,5 +1,5 @@
-import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { copyFileSync, readFileSync, writeFileSync, renameSync, chmodSync, statSync, unlinkSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   isHardcodedSecret,
   isLocalhostUrl,
@@ -40,6 +40,7 @@ export interface FixConfigReport {
   backupPath?: string;
   modified: boolean;
   actions: FixAction[];
+  proposedActions: FixAction[];
   extractedEnvVars: ExtractedEnvHint[];
   skippedNotes: string[];
 }
@@ -114,13 +115,12 @@ export async function fixMcpConfigFile(
     );
   }
 
-  const schemaKey = parsed.mcpServers
-    ? 'mcpServers'
-    : parsed.servers
-      ? 'servers'
-      : undefined;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`Invalid MCP config shape in "${absPath}": root must be an object.`);
+  const schemaKey = parsed.mcpServers !== undefined ? 'mcpServers' : parsed.servers !== undefined ? 'servers' : undefined;
+  if (schemaKey && (!parsed[schemaKey] || typeof parsed[schemaKey] !== 'object' || Array.isArray(parsed[schemaKey]))) throw new Error(`Invalid MCP config shape in "${absPath}": ${schemaKey} must be an object.`);
 
   const actions: FixAction[] = [];
+  const proposedActions: FixAction[] = [];
   const extractedEnvVars: ExtractedEnvHint[] = [];
   const skippedNotes: string[] = [];
 
@@ -132,13 +132,14 @@ export async function fixMcpConfigFile(
       dryRun: Boolean(options.dryRun),
       modified: false,
       actions,
+      proposedActions,
       extractedEnvVars,
       skippedNotes: ['No "mcpServers" or "servers" object found in config file.'],
     };
   }
 
   const servers = parsed[schemaKey] as Record<string, McpConfigServerEntry>;
-  const upgradeHttp = options.upgradeHttp !== false;
+  const upgradeHttp = options.upgradeHttp === true;
   const shouldPin = options.pinVersions !== false && options.pinVersions !== undefined;
   const pinMap =
     typeof options.pinVersions === 'object' && options.pinVersions !== null
@@ -147,7 +148,19 @@ export async function fixMcpConfigFile(
   const timeoutMs = options.timeoutMs ?? 3000;
 
   for (const [serverName, entry] of Object.entries(servers)) {
-    if (!entry || typeof entry !== 'object') continue;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error(`Invalid MCP config shape in "${absPath}": server "${serverName}" must be an object.`);
+    for (const field of ['args', 'env', 'headers'] as const) {
+      const value = entry[field];
+      if (value === undefined) continue;
+      const valid = field === 'args'
+        ? Array.isArray(value) && value.every((item) => typeof item === 'string')
+        : Boolean(value) && typeof value === 'object' && !Array.isArray(value) && Object.values(value as object).every((item) => typeof item === 'string');
+      if (!valid) throw new Error(`Invalid MCP config shape in "${absPath}": server "${serverName}" ${field} has an invalid value.`);
+    }
+    for (const field of ['url', 'httpUrl', 'serverUrl'] as const) {
+      const value = entry[field];
+      if (value !== undefined && (typeof value !== 'string' || !/^https?:\/\//i.test(value) || !URL.canParse(value))) throw new Error(`Invalid MCP config shape in "${absPath}": server "${serverName}" ${field} must be a valid HTTP or HTTPS URL.`);
+    }
 
     // CFG-001: Replace hardcoded secrets in env and headers with ${VAR} placeholders
     if (entry.env && typeof entry.env === 'object') {
@@ -232,8 +245,8 @@ export async function fixMcpConfigFile(
       }
     }
 
-    // CFG-005: Upgrade non-localhost http:// to https:// across all remote URL alias fields
-    if (upgradeHttp) {
+    // CFG-005: Propose TLS upgrades by default; apply only with explicit opt-in.
+    {
       for (const field of ['url', 'httpUrl', 'serverUrl'] as const) {
         const current = entry[field];
         if (
@@ -243,29 +256,47 @@ export async function fixMcpConfigFile(
         ) {
           const beforeUrl = current;
           const afterUrl = current.replace(/^http:\/\//i, 'https://');
-          entry[field] = afterUrl;
-          actions.push({
+          const action: FixAction = {
             ruleId: 'CFG-005',
             server: serverName,
             target: `server:${serverName}.${field}`,
             description: `Upgraded remote MCP URL from http:// to https://`,
             before: beforeUrl,
             after: afterUrl,
-          });
+          };
+          if (upgradeHttp) {
+            entry[field] = afterUrl;
+            actions.push(action);
+          } else {
+            proposedActions.push(action);
+          }
         }
       }
     }
   }
 
+  if (shouldPin) skippedNotes.push('Registry version selection does not verify package provenance or integrity. Review selected versions and consider a separate trusted lockfile or integrity policy.');
   const modified = actions.length > 0;
   let backupPath: string | undefined;
 
   if (modified && !options.dryRun) {
+    const serialized = `${JSON.stringify(parsed, null, 2)}\n`;
+    const validated = JSON.parse(serialized) as Record<string, unknown>;
+    const validatedServers = validated[schemaKey!];
+    if (!validatedServers || typeof validatedServers !== 'object' || Array.isArray(validatedServers)) throw new Error('Refusing to write fixer output: resulting server map failed validation.');
     if (options.backup !== false) {
       backupPath = `${absPath}.bak`;
       copyFileSync(absPath, backupPath);
     }
-    writeFileSync(absPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
+    const tempPath = join(dirname(absPath), `.${basename(absPath)}.${process.pid}.${Date.now()}.tmp`);
+    try {
+      writeFileSync(tempPath, serialized, { encoding: 'utf8', flag: 'wx' });
+      chmodSync(tempPath, statSync(absPath).mode);
+      renameSync(tempPath, absPath);
+    } catch (error) {
+      try { unlinkSync(tempPath); } catch { /* temp file may not have been created */ }
+      throw error;
+    }
   }
 
   return {
@@ -276,6 +307,7 @@ export async function fixMcpConfigFile(
     backupPath,
     modified,
     actions,
+    proposedActions,
     extractedEnvVars,
     skippedNotes,
   };
@@ -296,15 +328,17 @@ export function formatFixReport(
     lines.push('');
     lines.push(`- **Config:** \`${report.configPath}\``);
     lines.push(`- **Changes Applied:** ${report.actions.length}`);
+    if (report.proposedActions.length) lines.push(`- **TLS changes proposed:** ${report.proposedActions.length} (HTTPS availability is unverified; pass --upgrade-http to apply)`);
     if (report.backupPath) lines.push(`- **Backup:** \`${report.backupPath}\``);
     lines.push('');
-    if (report.actions.length === 0) {
+    if (report.actions.length === 0 && report.proposedActions.length === 0) {
       lines.push('No auto-fixable issues found.');
     } else {
       lines.push('| Rule | Server | Change |');
       lines.push('| --- | --- | --- |');
-      for (const a of report.actions) {
-        lines.push(`| \`${a.ruleId}\` | \`${a.server}\` | ${a.description} |`);
+      for (const a of [...report.actions, ...report.proposedActions]) {
+      const cell = (value: string) => value.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
+      lines.push(`| \`${cell(a.ruleId)}\` | \`${cell(a.server)}\` | ${cell(a.description)} |`);
       }
     }
     if (report.extractedEnvVars.length > 0) {
@@ -334,13 +368,17 @@ export function formatFixReport(
     lines.push(`  Backup   : ${report.backupPath}`);
   }
   lines.push(`  Changes  : ${report.actions.length}`);
+  if (report.proposedActions.length) lines.push(`  TLS proposals: ${report.proposedActions.length} (HTTPS availability unverified; use --upgrade-http to apply)`);
 
-  if (report.actions.length === 0) {
+  if (report.actions.length === 0 && report.proposedActions.length === 0) {
     lines.push(`  ${green}No auto-fixable issues found.${reset}`);
   } else {
     lines.push('');
     for (const a of report.actions) {
       lines.push(`  ${green}[FIXED]${reset} ${a.ruleId} (${a.target}): ${a.description}`);
+    }
+    for (const a of report.proposedActions) {
+      lines.push(`  ${yellow}[PROPOSED]${reset} ${a.ruleId} (${a.target}): ${a.description}`);
     }
   }
 

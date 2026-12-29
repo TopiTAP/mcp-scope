@@ -62,6 +62,8 @@ export function loadManifestSnapshot(manifestPath: string): McpInspectionSnapsho
   let resources: McpResource[] = [];
   let prompts: McpPrompt[] = [];
   let serverInfo: McpServerInfo | undefined;
+  let capabilities: Record<string, unknown> | undefined;
+  let instructions: string | undefined;
 
   const collection = (value: unknown, field: string): unknown[] => {
     if (!Array.isArray(value)) {
@@ -82,13 +84,18 @@ export function loadManifestSnapshot(manifestPath: string): McpInspectionSnapsho
     if ('tools' in obj) tools = collection(obj.tools, 'tools') as McpTool[];
     if ('resources' in obj) resources = collection(obj.resources, 'resources') as McpResource[];
     if ('prompts' in obj) prompts = collection(obj.prompts, 'prompts') as McpPrompt[];
-    if (obj.serverInfo && typeof obj.serverInfo === 'object') {
-      const si = obj.serverInfo as Record<string, unknown>;
+    const record = (value: unknown): Record<string, unknown> | undefined =>
+      value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+    const si = record(obj.serverInfo) ?? record(record(obj._meta)?.['io.modelcontextprotocol/serverInfo']);
+    if (si) {
       serverInfo = {
+        ...si,
         name: String(si.name ?? 'manifest'),
-        version: si.version ? String(si.version) : undefined,
+        version: si.version == null ? undefined : String(si.version),
       };
     }
+    capabilities = record(obj.capabilities);
+    instructions = typeof obj.instructions === 'string' ? obj.instructions : undefined;
   } else {
     throw new Error(`Manifest "${absolutePath}" must be a JSON object or array of MCP tools.`);
   }
@@ -97,6 +104,8 @@ export function loadManifestSnapshot(manifestPath: string): McpInspectionSnapsho
     source: absolutePath,
     transport: 'manifest',
     serverInfo,
+    ...(capabilities === undefined ? {} : { capabilities }),
+    ...(instructions === undefined ? {} : { instructions }),
     tools,
     resources,
     prompts,

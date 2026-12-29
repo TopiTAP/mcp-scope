@@ -1,9 +1,7 @@
 import type { McpPrompt, McpResource, McpTool } from './types.js';
 
 /**
- * Calibrated, zero-dependency BPE token estimator.
- * Approximates cl100k_base / Claude tokenizer counts within ~5-8% on English prose and JSON schemas
- * without shipping multi-megabyte vocabulary tables.
+ * Dependency-free token estimate. Counts vary by tokenizer family and host/model framing.
  */
 export function estimateTokens(text: string): number {
   if (!text) return 0;
@@ -67,6 +65,14 @@ export function estimateJsonTokens(value: unknown): number {
   return estimateTokens(serialized);
 }
 
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).filter(key => (value as Record<string, unknown>)[key] !== undefined).sort().map(key => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
 /**
  * Estimates total tokens injected into an LLM prompt for an MCP tool definition.
  * Includes framing overhead (~14 tokens for tool wrapper JSON keys & structure).
@@ -77,14 +83,17 @@ export function estimateToolTokens(tool: McpTool): {
   schemaTokens: number;
 } {
   const TOOL_FRAMING_OVERHEAD = 14;
-  const nameTokens = estimateTokens(tool.name ?? '');
+  const serialized = canonicalJson(tool);
   const descriptionTokens = estimateTokens(tool.description ?? '');
-  const schemaTokens =
-    estimateJsonTokens(tool.inputSchema) +
-    (tool.outputSchema ? estimateJsonTokens(tool.outputSchema) : 0);
+  const schemaTokens = estimateJsonTokens({
+    inputSchema: tool.inputSchema,
+    ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
+    ...(tool.annotations ? { annotations: tool.annotations } : {}),
+    ...(tool._meta ? { _meta: tool._meta } : {}),
+  });
 
   return {
-    totalTokens: TOOL_FRAMING_OVERHEAD + nameTokens + descriptionTokens + schemaTokens,
+    totalTokens: TOOL_FRAMING_OVERHEAD + estimateTokens(serialized),
     descriptionTokens,
     schemaTokens,
   };

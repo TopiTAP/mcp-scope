@@ -10,7 +10,9 @@ import {
   sortFindings,
 } from '../analyzer/index.js';
 import { inspectHttpServer, type HttpTransportMode } from '../client/http-client.js';
+import { DEFAULT_MAX_MESSAGE_BYTES } from '../client/common.js';
 import { inspectStdioServer } from '../client/stdio-client.js';
+import { redactSensitiveText } from '../redaction.js';
 import { applyRulesetPolicy, resolveEffectiveAuditOptions } from '../ruleset.js';
 import type {
   AuditOptions,
@@ -104,11 +106,59 @@ function isSecretArgument(args: string[], index: number): boolean {
   return isHardcodedSecret(flag, value);
 }
 
+function isKnownSecretValue(value: string): boolean {
+  const trimmed = value.trim().replace(/^["']|["']$/g, '');
+  return KNOWN_SECRET_PREFIXES.some((pattern) => pattern.test(trimmed));
+}
+
+function scanNestedConfigSecrets(value: unknown, path: string, findings: Finding[], seen: Set<object>): void {
+  if (typeof value === 'string') {
+    if (isKnownSecretValue(value) || /https?:\/\/[^\s/@:]+:[^\s/@]+@/i.test(value) || /https?:\/\/[^\s?]+\?(?:[^\s#&]*&)*(?:api[_-]?key|access[_-]?token|token|secret|password)=[^\s&#]+/i.test(value)) {
+      findings.push({
+        ruleId: 'CFG-001', category: 'config', severity: 'critical', target: path,
+        message: 'Credential-like value detected in nested configuration data.',
+        suggestion: 'Remove the credential and reference a protected environment variable or secret manager.',
+      });
+    }
+    return;
+  }
+  if (!value || typeof value !== 'object' || seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    value.forEach((child, index) => scanNestedConfigSecrets(child, `${path}[${index}]`, findings, seen));
+  } else {
+    for (const [key, child] of Object.entries(value)) {
+      const childPath = `${path}.${key}`;
+      if (typeof child === 'string' && SENSITIVE_ENV_KEY.test(key) && isHardcodedSecret(key, child)) {
+        findings.push({
+          ruleId: 'CFG-001', category: 'config', severity: 'critical', target: childPath,
+          message: 'Hardcoded secret detected in nested configuration data.',
+          suggestion: 'Store the value in an OS environment or secret manager and reference it by name.',
+        });
+      }
+      scanNestedConfigSecrets(child, childPath, findings, seen);
+    }
+  }
+}
+
 export function isUnpinnedNpxPackage(command: string, args: string[]): string | null {
   const base = command.replace(/^.*[/\\]/, '').toLowerCase();
   if (base !== 'npx' && base !== 'npx.cmd') return null;
 
-  const pkgIndex = args.findIndex((arg) => !arg.startsWith('-'));
+  const packageFlags = new Set(['--package', '-p']);
+  const valueFlags = new Set(['-c', '--call', '--prefix', '--userconfig', '--cache', '--loglevel', '--shell', '--node-arg', '--workspace', '-w']);
+  let pkgIndex = -1;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--') { pkgIndex = i + 1; break; }
+    if (arg.startsWith('--package=') || arg.startsWith('-p=')) { pkgIndex = i; args = [...args]; args[pkgIndex] = arg.slice(arg.indexOf('=') + 1); break; }
+    if (packageFlags.has(arg)) { pkgIndex = i + 1; break; }
+    if (arg.startsWith('--') && arg.includes('=')) continue;
+    if (valueFlags.has(arg)) { i++; continue; }
+    if (arg.startsWith('-')) continue;
+    pkgIndex = i;
+    break;
+  }
   const pkgArg = args[pkgIndex];
   // A flag value can be the first positional argument. Never print it as a
   // package name or pass it to the version resolver.
@@ -177,9 +227,9 @@ export function isLocalhostUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     return (
-      parsed.hostname === 'localhost' ||
-      parsed.hostname === '127.0.0.1' ||
-      parsed.hostname === '::1'
+      parsed.hostname.toLowerCase().replace(/\.$/, '') === 'localhost' ||
+      /^127(?:\.\d{1,3}){3}$/.test(parsed.hostname) ||
+      parsed.hostname === '[::1]'
     );
   } catch {
     return false;
@@ -269,7 +319,12 @@ export function identifyMcpConfigClient(
 
 export interface AuditConfigOptions extends AuditOptions {
   live?: boolean;
+  allowExecution?: boolean;
   timeoutMs?: number;
+  maxMessageBytes?: number;
+  allowUnsafeDestinations?: boolean;
+  allowRedirects?: boolean;
+  blockPrivateDestinations?: boolean;
 }
 
 export async function auditConfigFile(
@@ -288,13 +343,49 @@ export async function auditConfigFile(
     );
   }
 
-  // Support both Claude/Cursor ("mcpServers") and VS Code ("servers") schemas
-  const rawServers =
-    (parsed.mcpServers as Record<string, McpConfigServerEntry> | undefined) ??
-    (parsed.servers as Record<string, McpConfigServerEntry> | undefined) ??
-    {};
-
   const findings: Finding[] = [];
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Invalid MCP config shape in "${absolutePath}": root must be an object.`);
+  }
+
+  // Support both Claude/Cursor ("mcpServers") and VS Code ("servers") schemas
+  const rawServers: Record<string, McpConfigServerEntry> = {};
+  for (const key of ['mcpServers', 'servers']) {
+    const value = parsed[key];
+    if (value === undefined) continue;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      findings.push({ ruleId: 'CFG-004', category: 'config', severity: 'medium', target: `$.${key}`, message: `"${key}" must be an object mapping server names to entries.`, suggestion: 'Use an object whose values are server configuration objects.' });
+      continue;
+    }
+    Object.assign(rawServers, value as Record<string, McpConfigServerEntry>);
+  }
+
+  for (const [key, value] of Object.entries(parsed)) {
+    if (key === 'mcpServers' || key === 'servers') {
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        for (const [name, entry] of Object.entries(value)) {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            findings.push({ ruleId: 'CFG-004', category: 'config', severity: 'medium', target: `$.${key}.${name}`, message: `Server "${name}" must be an object.`, suggestion: 'Replace this value with a server configuration object.' });
+            continue;
+          }
+          const e = entry as Record<string, unknown>;
+          if (e.command !== undefined && (typeof e.command !== 'string' || !e.command.trim())) findings.push({ ruleId: 'CFG-004', category: 'config', severity: 'medium', target: `$.${key}.${name}.command`, message: 'command must be a non-empty string.', suggestion: 'Use a non-empty executable name.' });
+          if (e.args !== undefined && (!Array.isArray(e.args) || e.args.some((arg) => typeof arg !== 'string'))) findings.push({ ruleId: 'CFG-004', category: 'config', severity: 'medium', target: `$.${key}.${name}.args`, message: 'args must be an array of strings.', suggestion: 'Remove non-string arguments and provide an array of strings.' });
+          for (const field of ['env', 'headers']) {
+            const block = e[field];
+            if (block !== undefined && (!block || typeof block !== 'object' || Array.isArray(block) || Object.values(block as object).some((v) => typeof v !== 'string'))) findings.push({ ruleId: 'CFG-004', category: 'config', severity: 'medium', target: `$.${key}.${name}.${field}`, message: `${field} must be an object with string values.`, suggestion: 'Use a string-to-string object.' });
+          }
+          for (const field of ['url', 'httpUrl', 'serverUrl']) {
+            if (e[field] !== undefined && (typeof e[field] !== 'string' || !/^https?:\/\//i.test(e[field] as string) || !URL.canParse(e[field] as string))) findings.push({ ruleId: 'CFG-004', category: 'config', severity: 'medium', target: `$.${key}.${name}.${field}`, message: `${field} must be a valid HTTP or HTTPS URL.`, suggestion: 'Provide an absolute http:// or https:// URL.' });
+          }
+          const rest = Object.fromEntries(Object.entries(entry).filter(([field]) => !['env', 'headers', 'args'].includes(field)));
+          scanNestedConfigSecrets(rest, `$.${key}.${name}`, findings, new Set());
+        }
+      }
+      continue;
+    }
+    scanNestedConfigSecrets(value, `$.${key}`, findings, new Set());
+  }
   const servers: ConfigServerAuditSummary[] = [];
   let totalLiveTokens = 0;
 
@@ -354,7 +445,7 @@ export async function auditConfigFile(
     }
 
     if (hasCommand && entry.command) {
-      const args = Array.isArray(entry.args) ? entry.args.map(String) : [];
+      const args = Array.isArray(entry.args) && entry.args.every((arg) => typeof arg === 'string') ? entry.args as string[] : [];
 
       for (const index of args.keys()) {
         if (!isSecretArgument(args, index)) continue;
@@ -426,16 +517,24 @@ export async function auditConfigFile(
       disabled,
     };
 
-    // Optional live probing for enabled stdio or remote HTTP/SSE servers
+    // HTTP probes contact remote services. Stdio probes execute configured code.
     if (options.live && !disabled && (transport === 'stdio' || transport === 'http')) {
+      if (transport === 'stdio' && !options.allowExecution) {
+        summary.liveSkipped = 'stdio execution requires explicit allowExecution';
+        servers.push(summary);
+        continue;
+      }
       try {
         let snapshot: McpInspectionSnapshot | undefined;
         if (transport === 'stdio' && entry.command) {
           snapshot = await inspectStdioServer({
             command: entry.command,
-            args: Array.isArray(entry.args) ? entry.args.map(String) : [],
+            args: Array.isArray(entry.args) && entry.args.every((arg) => typeof arg === 'string') ? entry.args as string[] : [],
             env: entry.env,
             timeoutMs: options.timeoutMs,
+            maxMessageBytes: options.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES,
+            maxPages: effectiveOptions.maxPages,
+            maxItems: effectiveOptions.maxItems,
           });
         } else if (transport === 'http' && remoteUrl) {
           const mode: HttpTransportMode =
@@ -449,6 +548,12 @@ export async function auditConfigFile(
             headers: entry.headers,
             transport: mode,
             timeoutMs: options.timeoutMs,
+            maxMessageBytes: options.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES,
+            maxPages: effectiveOptions.maxPages,
+            maxItems: effectiveOptions.maxItems,
+            allowUnsafeDestinations: options.allowUnsafeDestinations,
+            allowRedirects: options.allowRedirects,
+            blockPrivateDestinations: options.blockPrivateDestinations,
           });
         }
 
@@ -465,7 +570,7 @@ export async function auditConfigFile(
           }
         }
       } catch (err) {
-        summary.liveError = err instanceof Error ? err.message : String(err);
+        summary.liveError = redactSensitiveText(err instanceof Error ? err.message : String(err));
       }
     }
 

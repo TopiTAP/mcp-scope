@@ -28,12 +28,16 @@ import {
   scanManifestFile,
   startMcpScopeServer,
   type AuditOptions,
+  type BaselineSnapshot,
   type HttpTransportMode,
+  type McpInspectionSnapshot,
   type McpScopeRulesetConfig,
   type OutputFormat,
   type Severity,
 } from './index.js';
 import { estimateToolTokens } from './tokens.js';
+import { DEFAULT_MAX_MESSAGE_BYTES } from './client/common.js';
+import { redactSensitiveText } from './redaction.js';
 
 const VALID_FORMATS = new Set<OutputFormat>(['terminal', 'json', 'markdown', 'sarif', 'html']);
 const TEXT_FORMATS: OutputFormat[] = ['terminal', 'json', 'markdown'];
@@ -82,10 +86,10 @@ COMMANDS:
   inspect        Inspect a live MCP server (stdio command or Streamable HTTP / SSE URL)
   scan           Audit an offline MCP tools/list JSON manifest (no live server required)
   diff           Compare two MCP manifests for token delta, breaking schema changes & new findings
-  baseline       Create a versioned tool baseline from a manifest
+  baseline       Create a v2 baseline from a manifest (full tool definitions and supplied server metadata)
   audit-config   Audit claude_desktop_config.json, .mcp.json, Cursor, VS Code, Windsurf or Gemini CLI MCP configs
   doctor         One-command local environment & MCP health check across all discovered configs
-  fix            Auto-fix MCP config secrets (CFG-001), unpinned npx (CFG-002), and HTTP URLs (CFG-005)
+  fix            Remediate config secrets, propose TLS URL changes, and optionally select package versions
   init           Create a starter mcp-scope.config.json ruleset in the current directory
   mcp            Run mcp-scope itself as a stdio MCP server (for Claude Code / Cursor / Desktop)
   rules          List all built-in security, schema, token, and config rules
@@ -97,6 +101,7 @@ OPTIONS:
                             fix, diff --baseline: ${TEXT_FORMATS.join(' | ')}
                             baseline: json only (default); init and mcp do not use --format
   -o, --output <file>       Write report to a file instead of stdout
+  --baseline-sha256 <hex>   (diff --baseline) Verify the baseline file against a trusted SHA-256 digest
   --rules-config <file>     Path to custom ruleset file (auto-discovers mcp-scope.config.json)
   --no-config               Disable auto-discovery of mcp-scope.config.json
   --force                   (init) Overwrite an existing mcp-scope.config.json
@@ -107,11 +112,20 @@ OPTIONS:
   --max-tool-tokens <n>     Warn on any single tool exceeding <n> tokens (default: 500)
   --fail-on <severity>      Exit code 1 on findings >= severity: critical | high | medium | low
   --timeout <ms>            MCP handshake/request timeout in ms (default: 15000)
+  --max-message-bytes <n>   Maximum MCP frame, HTTP body, or SSE event size (default: 8388608)
+  --max-pages <n>           Maximum pages per tools/resources/prompts list (default: 50)
+  --max-items <n>           Maximum entries per list (default: 10000)
+  --token-calibration <n>   Multiply token estimates by a user-measured factor (default: 1)
+  --allow-unsafe-destinations  Allow loopback, link-local, and metadata HTTP probe targets
+  --allow-redirects            Follow redirects after rechecking each destination
+  --block-private-destinations Block other private-network HTTP probe targets
   --live                    (audit-config / doctor) Also probe configured stdio & HTTP/SSE MCP servers
+  --allow-execution         (audit-config / doctor) Allow live scans to launch configured stdio commands
   --fix                     (doctor) Auto-remediate fixable issues across discovered configs
   --dry-run                 (fix / doctor --fix) Preview config changes without writing files
   --no-backup               (fix / doctor --fix) Do not create .bak backup before modifying config
   --pin-versions            (fix / doctor --fix) Resolve and pin unpinned npx packages via npm registry
+  --upgrade-http            (fix / doctor --fix) Apply proposed http:// to https:// URL changes (HTTPS is unverified)
   --no-color                Disable ANSI colors in terminal output
   -v, --version             Print mcp-scope version
   -h, --help                Show this help message
@@ -125,6 +139,28 @@ EXAMPLES:
   mcp-scope audit-config ./claude_desktop_config.json --live --format html -o audit.html
   mcp-scope doctor --live
 `);
+}
+
+async function printLiveTargetPreview(configPaths: string[]): Promise<void> {
+  console.error('Live probe preview (server names and transports only):');
+  for (const configPath of configPaths) {
+    try {
+      const report = await auditConfigFile(configPath);
+      console.error(`  ${configPath}`);
+      for (const server of report.servers) {
+        const status = server.disabled
+          ? 'disabled'
+          : server.transport === 'stdio'
+            ? 'stdio; skipped unless --allow-execution is set'
+            : server.transport === 'http'
+              ? 'HTTP/SSE; will contact endpoint'
+              : 'unknown transport; not probed';
+        console.error(`    - ${server.name} [${status}]`);
+      }
+    } catch {
+      console.error(`  ${configPath} (could not preview; config audit will report the error)`);
+    }
+  }
 }
 
 interface ParsedCliArgs {
@@ -143,15 +179,25 @@ interface ParsedCliArgs {
   maxToolTokens?: number;
   maxTokenIncrease?: number;
   baseline?: string;
+  baselineSha256?: string;
   failOn?: Severity;
   failOnBreaking: boolean;
   failOnNewHigh: boolean;
   timeoutMs?: number;
+  maxMessageBytes?: number;
+  maxPages?: number;
+  maxItems?: number;
+  tokenCalibrationFactor?: number;
+  allowUnsafeDestinations: boolean;
+  allowRedirects: boolean;
+  blockPrivateDestinations: boolean;
   live: boolean;
+  allowExecution: boolean;
   fix: boolean;
   dryRun: boolean;
   noBackup: boolean;
   pinVersions: boolean;
+  upgradeHttp: boolean;
   useColor: boolean;
   help: boolean;
   version: boolean;
@@ -173,11 +219,15 @@ function parseHeaderFlag(raw: string | undefined): [string, string] {
   return [name, value];
 }
 
-function parseNumberFlag(name: string, raw: string | undefined): number {
+function parseNumberFlag(name: string, raw: string | undefined, minimum = 1, maximum = Number.MAX_SAFE_INTEGER): number {
   if (!raw || !/^\d+$/.test(raw)) {
-    throw new Error(`Flag ${name} requires a positive integer value.`);
+    throw new Error(`Flag ${name} requires a safe integer from ${minimum} to ${maximum}.`);
   }
-  return Number.parseInt(raw, 10);
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+    throw new Error(`Flag ${name} requires a safe integer from ${minimum} to ${maximum}.`);
+  }
+  return value;
 }
 
 function parseCliArgs(argv: string[]): ParsedCliArgs {
@@ -195,10 +245,15 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
     headers: {},
     transport: 'auto',
     live: false,
+    allowExecution: false,
+    allowUnsafeDestinations: false,
+    allowRedirects: false,
+    blockPrivateDestinations: false,
     fix: false,
     dryRun: false,
     noBackup: false,
     pinVersions: false,
+    upgradeHttp: false,
     failOnBreaking: false,
     failOnNewHigh: false,
     useColor: !process.env.NO_COLOR && Boolean(process.stdout.isTTY),
@@ -214,6 +269,14 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
       parsed.version = true;
     } else if (arg === '--live') {
       parsed.live = true;
+    } else if (arg === '--allow-execution') {
+      parsed.allowExecution = true;
+    } else if (arg === '--allow-unsafe-destinations') {
+      parsed.allowUnsafeDestinations = true;
+    } else if (arg === '--allow-redirects') {
+      parsed.allowRedirects = true;
+    } else if (arg === '--block-private-destinations') {
+      parsed.blockPrivateDestinations = true;
     } else if (arg === '--fix') {
       parsed.fix = true;
     } else if (arg === '--dry-run') {
@@ -222,6 +285,8 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
       parsed.noBackup = true;
     } else if (arg === '--pin-versions') {
       parsed.pinVersions = true;
+    } else if (arg === '--upgrade-http') {
+      parsed.upgradeHttp = true;
     } else if (arg === '--no-config') {
       parsed.noConfig = true;
     } else if (arg === '--force') {
@@ -263,21 +328,38 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
       }
       parsed.transport = val;
     } else if (arg === '--max-tokens') {
-      parsed.maxTokens = parseNumberFlag('--max-tokens', mainArgs[++i]);
+      parsed.maxTokens = parseNumberFlag('--max-tokens', mainArgs[++i], 1);
     } else if (arg === '--max-tool-tokens') {
-      parsed.maxToolTokens = parseNumberFlag('--max-tool-tokens', mainArgs[++i]);
+      parsed.maxToolTokens = parseNumberFlag('--max-tool-tokens', mainArgs[++i], 1);
     } else if (arg === '--max-token-increase') {
-      parsed.maxTokenIncrease = parseNumberFlag('--max-token-increase', mainArgs[++i]);
+      parsed.maxTokenIncrease = parseNumberFlag('--max-token-increase', mainArgs[++i], 0);
     } else if (arg === '--baseline') {
       const val = mainArgs[++i];
       if (!val) throw new Error('Flag --baseline requires a file path.');
       parsed.baseline = val;
+    } else if (arg === '--baseline-sha256') {
+      const val = mainArgs[++i];
+      if (!val || val.length !== 64 || !/^[0-9a-f]{64}$/i.test(val)) {
+        throw new Error('Flag --baseline-sha256 requires a 64-character hexadecimal digest.');
+      }
+      parsed.baselineSha256 = val;
     } else if (arg === '--fail-on-breaking') {
       parsed.failOnBreaking = true;
     } else if (arg === '--fail-on-new-high') {
       parsed.failOnNewHigh = true;
     } else if (arg === '--timeout') {
-      parsed.timeoutMs = parseNumberFlag('--timeout', mainArgs[++i]);
+      parsed.timeoutMs = parseNumberFlag('--timeout', mainArgs[++i], 1, 600_000);
+    } else if (arg === '--max-message-bytes') {
+      parsed.maxMessageBytes = parseNumberFlag('--max-message-bytes', mainArgs[++i], 1024, 1_073_741_824);
+    } else if (arg === '--max-pages') {
+      parsed.maxPages = parseNumberFlag('--max-pages', mainArgs[++i], 1, 10_000);
+    } else if (arg === '--max-items') {
+      parsed.maxItems = parseNumberFlag('--max-items', mainArgs[++i], 1, 1_000_000);
+    } else if (arg === '--token-calibration') {
+      const raw = mainArgs[++i];
+      const factor = raw ? Number(raw) : NaN;
+      if (!Number.isFinite(factor) || factor <= 0 || factor > 100) throw new Error('Flag --token-calibration requires a number greater than 0 and at most 100.');
+      parsed.tokenCalibrationFactor = factor;
     } else if (arg === '--fail-on') {
       const val = mainArgs[++i] as Severity | undefined;
       if (!val || !VALID_SEVERITIES.has(val)) {
@@ -294,6 +376,9 @@ function parseCliArgs(argv: string[]): ParsedCliArgs {
   }
 
   // Options can precede the command, and --baseline changes the diff reporter.
+  if (parsed.baselineSha256 && !parsed.help && !parsed.version && (parsed.command !== 'diff' || !parsed.baseline)) {
+    throw new Error('--baseline-sha256 requires diff --baseline.');
+  }
   if (formatRequested && parsed.command && !parsed.help && !parsed.version) {
     const command = parsed.command === 'diff' && parsed.baseline ? 'diff --baseline' : parsed.command;
     const formats = supportedFormats(command);
@@ -316,12 +401,25 @@ function emitOutput(content: string, outputPath?: string): void {
   }
 }
 
+function toBaselineSnapshot(snapshot: McpInspectionSnapshot): BaselineSnapshot {
+  const tools = snapshot.tools.map((definition) => ({ definition, tokens: estimateToolTokens(definition).totalTokens }));
+  return {
+    toolVersion: TOOL_VERSION,
+    source: snapshot.source,
+    serverInfo: snapshot.serverInfo,
+    instructions: snapshot.instructions,
+    capabilities: snapshot.capabilities,
+    totalTokens: tools.reduce((total, tool) => total + tool.tokens, 0),
+    tools,
+  };
+}
+
 async function main(): Promise<void> {
   let args: ParsedCliArgs;
   try {
     args = parseCliArgs(process.argv.slice(2));
   } catch (err) {
-    console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`Error: ${redactSensitiveText(err instanceof Error ? err.message : String(err))}`);
     console.error('Run "mcp-scope --help" for usage.');
     process.exitCode = 2;
     return;
@@ -372,6 +470,9 @@ async function main(): Promise<void> {
   const auditOptions: AuditOptions = {
     maxTokens: args.maxTokens,
     maxToolTokens: args.maxToolTokens,
+    tokenCalibrationFactor: args.tokenCalibrationFactor,
+    maxPages: args.maxPages,
+    maxItems: args.maxItems,
     failOn: args.failOn,
     ruleset,
     rulesetPath,
@@ -418,6 +519,12 @@ async function main(): Promise<void> {
             headers: Object.keys(args.headers).length > 0 ? args.headers : undefined,
             transport: args.transport,
             timeoutMs: args.timeoutMs,
+            maxMessageBytes: args.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES,
+            maxPages: args.maxPages,
+            maxItems: args.maxItems,
+            allowUnsafeDestinations: args.allowUnsafeDestinations,
+            allowRedirects: args.allowRedirects,
+            blockPrivateDestinations: args.blockPrivateDestinations,
           },
           auditOptions,
         );
@@ -437,6 +544,9 @@ async function main(): Promise<void> {
           command: command!,
           args: cmdArgs,
           timeoutMs: args.timeoutMs,
+          maxMessageBytes: args.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES,
+          maxPages: args.maxPages,
+          maxItems: args.maxItems,
         },
         auditOptions,
       );
@@ -459,8 +569,7 @@ async function main(): Promise<void> {
     if (args.command === 'baseline') {
       const path = args.positionals[0];
       if (!path) throw new Error('Baseline currently requires a manifest path: mcp-scope baseline <manifest.json>');
-      const snap = loadManifestSnapshot(path);
-      const baseline = createBaseline({ toolVersion: TOOL_VERSION, source: snap.source, serverInfo: snap.serverInfo, totalTokens: snap.tools.reduce((n, t) => n + estimateToolTokens(t).totalTokens, 0), tools: snap.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, tokens: estimateToolTokens(t).totalTokens })) });
+      const baseline = createBaseline(toBaselineSnapshot(loadManifestSnapshot(path)));
       emitOutput(JSON.stringify(baseline, null, 2), args.output);
       return;
     }
@@ -469,9 +578,10 @@ async function main(): Promise<void> {
       if (args.baseline) {
         const baselinePath = args.baseline, currentPath = args.positionals[0];
         if (!baselinePath || !currentPath) throw new Error('Usage: mcp-scope diff --baseline <baseline.json> <current-manifest.json>');
-        const baseline = await loadBaseline(baselinePath), snap = loadManifestSnapshot(currentPath);
+        const baseline = await loadBaseline(baselinePath, { expectedSha256: args.baselineSha256 });
+        const snapshot = toBaselineSnapshot(loadManifestSnapshot(currentPath));
         const failOn = args.failOn === 'critical' || args.failOn === 'high' ? 'high' : args.failOn === 'medium' ? 'medium' : args.failOn === 'low' || args.failOn === 'info' ? 'low' : 'high';
-        const report = checkDrift(baseline, { toolVersion: TOOL_VERSION, source: snap.source, serverInfo: snap.serverInfo, totalTokens: snap.tools.reduce((n, t) => n + estimateToolTokens(t).totalTokens, 0), tools: snap.tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, tokens: estimateToolTokens(t).totalTokens })) }, { failOn, maxTokenIncrease: args.maxTokenIncrease });
+        const report = checkDrift(baseline, snapshot, { failOn, maxTokenIncrease: args.maxTokenIncrease });
         emitOutput(formatDriftReport(report, args.format, args.useColor), args.output);
         if (!report.passed) process.exitCode = 1;
         return;
@@ -504,10 +614,17 @@ async function main(): Promise<void> {
         configPath = discovered[0]!;
       }
 
+      if (args.live) await printLiveTargetPreview([configPath]);
+
       const report = await auditConfigFile(configPath, {
         ...auditOptions,
         live: args.live,
+        allowExecution: args.allowExecution,
         timeoutMs: args.timeoutMs,
+        maxMessageBytes: args.maxMessageBytes,
+        allowUnsafeDestinations: args.allowUnsafeDestinations,
+        allowRedirects: args.allowRedirects,
+        blockPrivateDestinations: args.blockPrivateDestinations,
       });
       emitOutput(formatConfigReport(report, args.format, args.useColor), args.output);
       if (!report.passed) process.exitCode = 1;
@@ -529,6 +646,7 @@ async function main(): Promise<void> {
             dryRun: args.dryRun,
             backup: !args.noBackup,
             pinVersions: args.pinVersions,
+            upgradeHttp: args.upgradeHttp,
             timeoutMs: args.timeoutMs,
           }),
         );
@@ -548,6 +666,10 @@ async function main(): Promise<void> {
     }
 
     if (args.command === 'doctor') {
+      if (args.live) {
+        const paths = args.positionals.length > 0 ? args.positionals : discoverMcpConfigPaths();
+        await printLiveTargetPreview(paths);
+      }
       if (args.fix) {
         const targetPaths =
           args.positionals.length > 0 ? args.positionals : discoverMcpConfigPaths();
@@ -556,6 +678,7 @@ async function main(): Promise<void> {
             dryRun: args.dryRun,
             backup: !args.noBackup,
             pinVersions: args.pinVersions,
+            upgradeHttp: args.upgradeHttp,
             timeoutMs: args.timeoutMs,
           });
           if (args.format !== 'json' && fixReport.actions.length > 0) {
@@ -567,7 +690,12 @@ async function main(): Promise<void> {
         ...auditOptions,
         configPaths: args.positionals.length > 0 ? args.positionals : undefined,
         live: args.live,
+        allowExecution: args.allowExecution,
         timeoutMs: args.timeoutMs,
+        maxMessageBytes: args.maxMessageBytes,
+        allowUnsafeDestinations: args.allowUnsafeDestinations,
+        allowRedirects: args.allowRedirects,
+        blockPrivateDestinations: args.blockPrivateDestinations,
       });
       emitOutput(formatDoctorReport(report, args.format, args.useColor), args.output);
       if (!report.summary.passed) process.exitCode = 1;

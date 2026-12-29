@@ -491,7 +491,21 @@ export function formatHtmlAuditReport(report: AuditReport): string {
         <div class="kpi-value">${report.findings.length}</div>
         <div class="kpi-sub">${report.severityCounts.critical} crit &middot; ${report.severityCounts.high} high &middot; ${report.severityCounts.medium} med &middot; ${report.severityCounts.low} low</div>
       </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Analysis Scope</div>
+        <div class="kpi-value">Heuristic</div>
+        <div class="kpi-sub">Metadata only; resource and prompt contents not fetched</div>
+      </div>
     </section>
+
+    <section class="panel"><div class="panel-body">
+      <h2>Coverage and limitations</h2>
+      <p><strong>Assessed:</strong> ${escapeHtml((report.coverage?.assessed ?? ['tool, resource, and prompt metadata']).join('; '))}</p>
+      <p><strong>Not assessed:</strong> ${escapeHtml((report.coverage?.notAssessed ?? ['runtime behavior and retrieved content']).join('; '))}</p>
+      <p><strong>Token estimates:</strong> ${escapeHtml(report.tokens.estimateNote)} (factor ${report.tokens.calibrationFactor})</p>
+      ${report.coverage?.incompleteReasons?.length ? `<p><strong>Inventory incomplete:</strong> ${escapeHtml(report.coverage.incompleteReasons.join('; '))}</p>` : ''}
+      <p>Findings are heuristic indicators. Findings do not establish malicious behavior, and no findings do not establish safety.</p>
+    </div></section>
 
     <section class="panel">
       <div class="panel-header">
@@ -554,6 +568,8 @@ export function formatHtmlConfigReport(report: ConfigAuditReport): string {
               ? 'Disabled'
               : s.liveError
                 ? `Live error: ${s.liveError}`
+                : s.liveSkipped
+                  ? `Live skipped: ${s.liveSkipped}`
                 : s.liveReport
                   ? `${s.liveReport.counts.tools} tools · ~${s.liveReport.tokens.totalTokens} tok · Grade ${s.liveReport.grade}`
                   : 'Static audit only';

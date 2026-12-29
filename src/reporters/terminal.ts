@@ -94,6 +94,10 @@ export function formatTerminalAuditReport(report: AuditReport, useColor = true):
   lines.push(
     `  Capabilities : ${report.counts.tools} tools, ${report.counts.resources} resources, ${report.counts.prompts} prompts`,
   );
+  lines.push('  Analysis     : metadata/configuration heuristics; content fetched: no; no findings do not establish safety');
+  lines.push(`                 Not assessed: ${(report.coverage?.notAssessed ?? ['runtime behavior', 'retrieved content']).join(', ')}`);
+  lines.push(`                 Token estimates: ${report.tokens.estimateNote} (factor ${report.tokens.calibrationFactor})`);
+  if (report.coverage?.incompleteReasons?.length) lines.push(`                 Inventory incomplete: ${report.coverage.incompleteReasons.join('; ')}`);
   lines.push(
     `  Token Cost   : ${paint(`~${report.tokens.totalTokens.toLocaleString()} tokens/turn`, ANSI.bold, useColor)} (avg ${report.tokens.averageTokensPerTool}/tool, est. ~$${monthlyCost.toFixed(2)}/mo @ 100 turns/day)`,
   );
@@ -184,6 +188,8 @@ export function formatTerminalConfigReport(report: ConfigAuditReport, useColor =
         ? paint('disabled', ANSI.dim, useColor)
         : s.liveError
           ? paint(`live-error: ${s.liveError.slice(0, 60)}`, ANSI.red, useColor)
+          : s.liveSkipped
+            ? paint(`live-skipped: ${s.liveSkipped}`, ANSI.yellow, useColor)
           : s.liveReport
             ? paint(
                 `${s.liveReport.counts.tools} tools, ~${s.liveReport.tokens.totalTokens} tok, grade ${s.liveReport.grade}`,
