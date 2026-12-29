@@ -442,7 +442,9 @@ steps:
 
 ## Roadmap
 
-See the [audit remediation plan](docs/remediation-plan.md) for the phased follow-up to the v0.10.0 audit.
+See the [audit remediation plan](docs/remediation-plan.md) for the phased follow-up to the v0.10.0 audit. Website: https://topitap.github.io/mcp-scope/
+
+Remediation phases 0–8 are complete and validated on Windows and Linux with Node 20 and Node 26 (90/90 tests, self-audit 100/100 Grade A, zero findings, zero runtime dependencies).
 
 - [x] `v0.1.0` — Stdio JSON-RPC client, BPE-calibrated token profiler, 25 schema/security/token/config rules, CLI, library API, Terminal/JSON/Markdown/SARIF reporters
 - [x] `v0.2.0` — Official GitHub Action (`action.yml`) with automatic PR summary comments + `mcp-scope diff` breaking-change & token-delta analyzer
