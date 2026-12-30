@@ -20,15 +20,15 @@ const CACHE_HINTS = { ttlMs: 0, cacheScope: 'public' };
 const httpProbeProperties = {
   allowUnsafeDestinations: {
     type: 'boolean',
-    description: 'Allow loopback, link-local, and known metadata HTTP targets.',
+    description: 'Allow loopback/metadata targets.',
   },
   allowRedirects: {
     type: 'boolean',
-    description: 'Allow HTTP redirects subject to destination checks.',
+    description: 'Allow checked redirects.',
   },
   blockPrivateDestinations: {
     type: 'boolean',
-    description: 'Block other private-network HTTP targets.',
+    description: 'Block private-network targets.',
   },
 };
 
@@ -88,7 +88,7 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     name: 'audit_mcp_config',
     title: 'Audit MCP Config',
     description:
-      'Audit an MCP client config (Claude, Cursor, VS Code, Windsurf, Gemini CLI) for hardcoded secrets, unpinned npx packages, shell wrappers, and HTTP endpoints. Read-only unless live. Returns Markdown report with grade and findings. Example: audit_mcp_config with configPath "./.mcp.json".',
+      'Audit MCP config: secrets, unpinned packages, shell wrappers, HTTP. Read-only unless live. E.g. "./.mcp.json".',
     inputSchema: {
       type: 'object',
       properties: {
@@ -96,15 +96,15 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
           type: 'string',
           minLength: 1,
           maxLength: MAX_TOOL_STRING_LENGTH,
-          description: 'Config file path; omitted = auto-discover first local config.',
+          description: 'Config path; omitted = auto-discover.',
         },
         live: {
           type: 'boolean',
-          description: 'Also contact enabled HTTP/SSE servers. Default false.',
+          description: 'Contact enabled HTTP/SSE servers.',
         },
         allowExecution: {
           type: 'boolean',
-          description: 'Allow the live audit to launch configured stdio commands. They run with caller permissions.',
+          description: 'Launch stdio commands (caller perms).',
         },
         ...httpProbeProperties,
       },
@@ -121,7 +121,7 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     name: 'inspect_mcp_server',
     title: 'Inspect MCP Server',
     description:
-      'Inspect a live MCP server for token, schema, and security risks. HTTP contacts the supplied URL; stdio launches a command and requires allowExecution=true.',
+      'Inspect live MCP server: token, schema, security. url OR command; stdio needs allowExecution=true.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -129,13 +129,13 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
           type: 'string',
           minLength: 1,
           maxLength: MAX_TOOL_STRING_LENGTH,
-          description: 'HTTP(S) server URL. Use instead of command.',
+          description: 'HTTP(S) URL (instead of command).',
         },
         command: {
           type: 'string',
           minLength: 1,
           maxLength: MAX_TOOL_STRING_LENGTH,
-          description: 'Stdio executable. Use instead of url.',
+          description: 'Stdio executable (instead of url).',
         },
         args: {
           type: 'array',
@@ -145,13 +145,13 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
         },
         allowExecution: {
           type: 'boolean',
-          description: 'Required to launch a stdio command; runs with caller permissions.',
+          description: 'Required for stdio (caller perms).',
         },
         maxTokens: {
           type: 'integer',
           minimum: 0,
           maximum: MAX_TOOL_TOKEN_BUDGET,
-          description: 'Total token budget, e.g. 3000; omitted = none.',
+          description: 'Token budget; omitted = none.',
         },
         ...httpProbeProperties,
       },
@@ -169,7 +169,7 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     name: 'scan_mcp_manifest',
     title: 'Scan MCP Manifest',
     description:
-      'Audit an offline tools/list JSON manifest for token cost, schema quality, and security findings, without spawning a server. Read-only, no network. Returns Markdown report. Example: scan_mcp_manifest with manifestPath "./tools.json", maxTokens 3000.',
+      'Audit offline tools/list manifest (token, schema, security). No network. E.g. "./tools.json".',
     inputSchema: {
       type: 'object',
       properties: {
@@ -177,13 +177,13 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
           type: 'string',
           minLength: 1,
           maxLength: MAX_TOOL_STRING_LENGTH,
-          description: 'Path to tools/list JSON manifest, e.g. "./tools.json".',
+          description: 'Manifest path, e.g. "./tools.json".',
         },
         maxTokens: {
           type: 'integer',
           minimum: 0,
           maximum: MAX_TOOL_TOKEN_BUDGET,
-          description: 'Total token budget, e.g. 3000; omitted = none.',
+          description: 'Token budget; omitted = none.',
         },
       },
       additionalProperties: false,
@@ -200,7 +200,7 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     name: 'list_mcp_scope_rules',
     title: 'List mcp-scope Rules',
     description:
-      'List all built-in rules (security, schema, token, config) with ID, severity, and description, e.g. before configuring overrides. Read-only. Returns JSON array. Example: list_mcp_scope_rules with no arguments.',
+      'List built-in rules (ID, severity, description) as JSON. No arguments.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -217,17 +217,17 @@ export const MCP_SCOPE_SERVER_TOOLS: McpTool[] = [
     name: 'run_mcp_doctor',
     title: 'Run MCP Doctor',
     description:
-      'Health-check local Node/npm/npx and audit discovered MCP configs. With live=true, contacts enabled HTTP/SSE servers; stdio commands require allowExecution=true and run with caller permissions. Returns Markdown report.',
+      'Health-check Node/npm/npx; audit configs. live probes servers; stdio needs allowExecution=true.',
     inputSchema: {
       type: 'object',
       properties: {
         live: {
           type: 'boolean',
-          description: 'Also probe enabled servers live. Default false.',
+          description: 'Probe enabled servers live.',
         },
         allowExecution: {
           type: 'boolean',
-          description: 'Allow live probes to launch configured stdio commands. Runs with caller permissions.',
+          description: 'Launch stdio commands (caller perms).',
         },
         ...httpProbeProperties,
       },
