@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mcp-scope — X-ray vision for MCP servers</title>
+<meta name="description" content="Zero-dependency MCP server auditor: context token profiler, schema linter, tool-poisoning security scanner, baseline drift detection and CI gating.">
+<meta property="og:title" content="mcp-scope — X-ray vision for MCP servers">
+<meta property="og:description" content="Audit any MCP server in one command: token cost, schema health, and hidden prompt-injection payloads. Zero runtime dependencies, Node 20+.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://topitap.github.io/mcp-scope/">
+<meta property="og:image" content="https://topitap.github.io/mcp-scope/og-image.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="mcp-scope — X-ray vision for MCP servers. Rated A on Glama, listed in the MCP Registry.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="mcp-scope — X-ray vision for MCP servers">
+<meta name="twitter:description" content="Audit any MCP server in one command: token cost, schema health, and hidden prompt-injection payloads. Zero runtime dependencies, Node 20+.">
+<meta name="twitter:image" content="https://topitap.github.io/mcp-scope/og-image.png">
+<link rel="canonical" href="https://topitap.github.io/mcp-scope/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%238b7cff' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='2.6' fill='%2322d3ee'/%3E%3Cpath d='M16 2v7M16 23v7M2 16h7M23 16h7' stroke='%238b7cff' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#05070e;--bg2:#090c17;--panel:rgba(255,255,255,.035);--panel2:rgba(255,255,255,.055);
+  --line:rgba(255,255,255,.09);--line2:rgba(255,255,255,.16);
+  --text:#f2f5fb;--muted:#a7b2c6;--faint:#72809a;
+  --violet:#8b7cff;--cyan:#22d3ee;--mint:#34d399;--amber:#fbbf24;--rose:#fb7185;
+  --grad:linear-gradient(92deg,#c4b5fd 0%,#8b7cff 34%,#22d3ee 78%,#34d399 110%);
+  --radius:18px;--max:1140px;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--text);font-family:var(--font);line-height:1.6;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+::selection{background:rgba(139,124,255,.45)}
+a{color:inherit}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 24px;position:relative;z-index:1}
+
+/* ambient background */
+.aurora{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+.aurora::before{content:"";position:absolute;inset:0;
+  background:
+   radial-gradient(900px 520px at 18% -8%,rgba(139,124,255,.24),transparent 62%),
+   radial-gradient(800px 480px at 86% -4%,rgba(34,211,238,.15),transparent 60%),
+   radial-gradient(700px 600px at 50% 115%,rgba(52,211,153,.08),transparent 65%)}
+.aurora::after{content:"";position:absolute;inset:0;
+  background-image:linear-gradient(rgba(255,255,255,.032) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.032) 1px,transparent 1px);
+  background-size:56px 56px;
+  -webkit-mask-image:radial-gradient(ellipse 90% 62% at 50% 0%,#000 30%,transparent 78%);
+          mask-image:radial-gradient(ellipse 90% 62% at 50% 0%,#000 30%,transparent 78%)}
+
+/* nav */
+nav{position:sticky;top:0;z-index:50;backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4);
+  background:rgba(5,7,14,.68);border-bottom:1px solid var(--line)}
+.nav-in{max-width:var(--max);margin:0 auto;padding:14px 24px;display:flex;align-items:center;gap:28px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:750;font-size:1.06rem;letter-spacing:-.02em;text-decoration:none}
+.logo svg{flex:none}
+.logo .ver{font-family:var(--mono);font-size:.68rem;font-weight:600;color:var(--muted);border:1px solid var(--line2);border-radius:99px;padding:2px 8px;margin-left:2px}
+.nav-links{display:flex;gap:26px;margin-left:auto}
+.nav-links a{color:var(--muted);text-decoration:none;font-size:.92rem;font-weight:550;transition:color .2s}
+.nav-links a:hover{color:var(--text)}
+.btn{display:inline-flex;align-items:center;gap:8px;font-weight:650;font-size:.94rem;text-decoration:none;border-radius:11px;
+  padding:11px 20px;transition:transform .18s,box-shadow .18s,background .18s,border-color .18s;white-space:nowrap}
+.btn:active{transform:translateY(1px)}
+.btn-primary{background:linear-gradient(180deg,#a594ff,#7c68f5);color:#fff;box-shadow:0 1px 0 rgba(255,255,255,.25) inset,0 10px 30px -8px rgba(124,104,245,.75)}
+.btn-primary:hover{transform:translateY(-1px);box-shadow:0 1px 0 rgba(255,255,255,.25) inset,0 16px 38px -8px rgba(124,104,245,.85)}
+.btn-ghost{background:var(--panel);color:var(--text);border:1px solid var(--line2)}
+.btn-ghost:hover{background:var(--panel2);transform:translateY(-1px)}
+.btn-sm{padding:8px 16px;font-size:.88rem;border-radius:9px}
+
+/* hero */
+.hero{padding:96px 0 34px;text-align:center}
+.pill{display:inline-flex;align-items:center;gap:9px;font-size:.83rem;font-weight:600;color:#d8dcff;
+  background:rgba(139,124,255,.12);border:1px solid rgba(139,124,255,.38);border-radius:99px;padding:6px 15px 6px 10px;text-decoration:none;transition:background .2s}
+.pill:hover{background:rgba(139,124,255,.2)}
+.pill .dot{width:7px;height:7px;border-radius:50%;background:var(--mint);box-shadow:0 0 0 4px rgba(52,211,153,.18)}
+.pill .sep{color:var(--faint)}
+h1{font-size:clamp(2.7rem,7vw,4.9rem);line-height:1.04;letter-spacing:-.035em;font-weight:820;margin:30px auto 22px;max-width:15ch}
+h1 .grad{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{font-size:clamp(1.05rem,2vw,1.24rem);color:var(--muted);max-width:64ch;margin:0 auto 36px}
+.lead strong{color:var(--text);font-weight:650}
+.cta-row{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;align-items:center}
+.install{display:inline-flex;align-items:center;gap:14px;background:rgba(10,13,24,.85);border:1px solid var(--line2);
+  border-radius:12px;padding:11px 12px 11px 18px;font-family:var(--mono);font-size:.92rem;box-shadow:0 18px 44px -18px rgba(0,0,0,.8)}
+.install .prompt{color:var(--mint);user-select:none}
+.copy-btn{display:inline-flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--line2);color:var(--muted);
+  font-family:var(--font);font-size:.78rem;font-weight:600;border-radius:8px;padding:6px 11px;cursor:pointer;transition:color .2s,background .2s}
+.copy-btn:hover{color:var(--text);background:rgba(255,255,255,.1)}
+.hero-note{margin-top:20px;color:var(--faint);font-size:.88rem}
+.hero-note b{color:var(--muted);font-weight:600}
+
+/* terminal */
+.term-stage{padding:54px 0 10px;position:relative}
+.term-glow{position:absolute;inset:8% 6% -4%;background:radial-gradient(50% 60% at 50% 40%,rgba(124,104,245,.34),rgba(34,211,238,.12) 55%,transparent 75%);filter:blur(46px);z-index:0}
+.term{position:relative;z-index:1;max-width:880px;margin:0 auto;background:linear-gradient(180deg,#0c101e,#080b15);
+  border:1px solid var(--line2);border-radius:16px;box-shadow:0 40px 90px -28px rgba(0,0,0,.9),0 1px 0 rgba(255,255,255,.07) inset;overflow:hidden;text-align:left}
+.term-bar{display:flex;align-items:center;gap:8px;padding:13px 16px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.025)}
+.tdot{width:12px;height:12px;border-radius:50%}
+.term-title{margin-left:10px;font-family:var(--mono);font-size:.78rem;color:var(--faint)}
+.term-grade{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-size:.76rem;font-weight:700;color:#052e1d;
+  background:linear-gradient(180deg,#6ee7b7,#34d399);border-radius:99px;padding:3px 12px}
+.term-body{padding:22px 24px 24px;font-family:var(--mono);font-size:.86rem;line-height:1.85;overflow-x:auto}
+.term-body .cmd{color:#e8ecf7;white-space:nowrap}
+.term-body .cmd .p{color:var(--mint)}
+.term-body .dim{color:var(--faint)}
+.term-body .ok{color:var(--mint)}
+.term-body .cy{color:var(--cyan)}
+.term-body .vi{color:#c4b5fd}
+.term-body .am{color:var(--amber)}
+.tokbars{margin:14px 0 4px;display:grid;gap:7px;min-width:460px}
+.tokrow{display:grid;grid-template-columns:150px 1fr 74px;align-items:center;gap:14px;font-size:.78rem}
+.tokrow .name{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tokrow .val{color:var(--faint);text-align:right}
+.bar{height:7px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--violet),var(--cyan));width:0;transition:width 1.2s cubic-bezier(.22,1,.36,1)}
+.js .term.in .bar i{width:var(--w)}
+.no-js .bar i{width:var(--w)}
+
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line);
+  border-radius:var(--radius);overflow:hidden;margin:64px auto 0;max-width:920px}
+.stat{background:rgba(9,12,23,.88);padding:26px 18px;text-align:center}
+.stat .num{font-size:1.85rem;font-weight:800;letter-spacing:-.03em}
+.stat .num .grad{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.stat .lbl{color:var(--faint);font-size:.82rem;font-weight:550;margin-top:3px}
+
+.clients{padding:52px 0 6px;text-align:center}
+.clients p{color:var(--faint);font-size:.8rem;font-weight:650;letter-spacing:.14em;text-transform:uppercase;margin-bottom:20px}
+.client-row{display:flex;flex-wrap:wrap;gap:14px 38px;justify-content:center;color:#c9d3e6;font-weight:650;font-size:1.02rem;opacity:.82}
+
+/* sections */
+section{padding:104px 0 8px}
+.eyebrow{color:var(--cyan);font-size:.8rem;font-weight:750;letter-spacing:.16em;text-transform:uppercase;text-align:center;margin-bottom:16px}
+h2{font-size:clamp(1.9rem,4.4vw,2.9rem);letter-spacing:-.03em;line-height:1.12;font-weight:800;text-align:center;max-width:22ch;margin:0 auto 16px}
+.sub{color:var(--muted);text-align:center;max-width:62ch;margin:0 auto 54px;font-size:1.05rem}
+
+/* feature cards */
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.card{position:relative;background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
+  border-radius:var(--radius);padding:28px 26px;overflow:hidden;transition:transform .25s,border-color .25s}
+.card::before{content:"";position:absolute;inset:0;background:radial-gradient(420px 200px at 50% -10%,rgba(139,124,255,.16),transparent 65%);opacity:0;transition:opacity .3s}
+.card:hover{transform:translateY(-4px);border-color:rgba(139,124,255,.45)}
+.card:hover::before{opacity:1}
+.icon{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;margin-bottom:18px;position:relative;
+  background:linear-gradient(145deg,rgba(139,124,255,.24),rgba(34,211,238,.13));border:1px solid rgba(139,124,255,.4)}
+.card h3{font-size:1.08rem;font-weight:720;letter-spacing:-.015em;margin-bottom:9px;position:relative}
+.card p{color:var(--muted);font-size:.94rem;position:relative}
+.card code{font-family:var(--mono);font-size:.84em;color:#c4b5fd;background:rgba(139,124,255,.13);border-radius:5px;padding:1px 6px}
+
+/* steps */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;counter-reset:step}
+.step{background:rgba(9,12,23,.75);border:1px solid var(--line);border-radius:var(--radius);padding:28px 26px}
+.step .n{font-family:var(--mono);font-size:.78rem;font-weight:700;color:var(--cyan);letter-spacing:.1em;margin-bottom:14px}
+.step h3{font-size:1.05rem;font-weight:720;margin-bottom:8px}
+.step p{color:var(--muted);font-size:.94rem;margin-bottom:16px}
+.codeblock{background:#070a13;border:1px solid var(--line);border-radius:11px;padding:14px 16px;font-family:var(--mono);
+  font-size:.8rem;line-height:1.75;overflow-x:auto;color:#dbe4f5;white-space:pre}
+.codeblock .p{color:var(--mint)}.codeblock .c{color:var(--faint)}.codeblock .ok{color:var(--mint)}
+
+/* split */
+.split{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center}
+.split .eyebrow,.split h2,.split .sub{text-align:left;margin-left:0}
+.split .sub{margin-bottom:26px}
+.checks{list-style:none;display:grid;gap:14px}
+.checks li{display:flex;gap:12px;color:var(--muted);font-size:.98rem}
+.checks li b{color:var(--text);font-weight:650}
+.checks svg{flex:none;margin-top:3px}
+
+/* commands table */
+.cmds{max-width:860px;margin:0 auto;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:rgba(9,12,23,.75)}
+.cmds table{width:100%;border-collapse:collapse;font-size:.95rem}
+.cmds td{padding:16px 22px;border-bottom:1px solid var(--line);color:var(--muted)}
+.cmds tr:last-child td{border-bottom:0}
+.cmds tr{transition:background .15s}.cmds tr:hover{background:rgba(255,255,255,.03)}
+.cmds td:first-child{font-family:var(--mono);font-size:.85rem;color:#c4b5fd;white-space:nowrap;width:42%}
+
+/* limits + cta */
+.limits{max-width:860px;margin:0 auto;background:linear-gradient(180deg,rgba(251,191,36,.07),rgba(251,191,36,.02));
+  border:1px solid rgba(251,191,36,.28);border-radius:var(--radius);padding:30px 32px}
+.limits h3{display:flex;align-items:center;gap:11px;font-size:1.05rem;font-weight:720;margin-bottom:12px}
+.limits p{color:var(--muted);font-size:.96rem}
+.limits p+p{margin-top:10px}
+.final{padding:110px 0 96px;text-align:center}
+.final h2{max-width:18ch}
+.final .install{margin:30px auto 8px}
+
+footer{border-top:1px solid var(--line);padding:42px 0 52px;position:relative;z-index:1;background:rgba(5,7,14,.6)}
+.foot-in{max-width:var(--max);margin:0 auto;padding:0 24px;display:flex;flex-wrap:wrap;gap:22px;align-items:center}
+.foot-links{display:flex;gap:26px;margin-left:auto;flex-wrap:wrap}
+.foot-links a{color:var(--muted);text-decoration:none;font-size:.9rem;font-weight:550}
+.foot-links a:hover{color:var(--text)}
+.foot-note{width:100%;color:var(--faint);font-size:.85rem}
+
+/* reveal */
+.js .reveal{opacity:0;transform:translateY(22px);transition:opacity .7s ease,transform .7s cubic-bezier(.22,1,.36,1)}
+.js .reveal.in{opacity:1;transform:none}
+
+@media (max-width:900px){
+  .grid,.steps{grid-template-columns:1fr 1fr}
+  .split{grid-template-columns:1fr;gap:34px}
+  .stats{grid-template-columns:1fr 1fr}
+}
+@media (max-width:640px){
+  .nav-links{display:none}
+  .hero{padding-top:64px}
+  .grid,.steps{grid-template-columns:1fr}
+  section{padding-top:76px}
+  .install{font-size:.74rem;max-width:100%;overflow-x:auto;white-space:nowrap;gap:10px;padding-left:14px}
+  .cmds td{padding:14px 16px}
+  .cmds td:first-child{white-space:normal}
+  .term-body{font-size:.76rem;padding:18px}
+  .tokrow{grid-template-columns:104px 1fr 62px}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{transition:none!important;animation:none!important}
+  .js .reveal{opacity:1;transform:none}
+  .bar i{width:var(--w)}
+}
+</style>
+</head>
+<body class="no-js">
+<div class="aurora" aria-hidden="true"></div>
+
+<nav>
+  <div class="nav-in">
+    <a class="logo" href="#">
+      <svg width="27" height="27" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="9" fill="none" stroke="#8b7cff" stroke-width="2.5"/><circle cx="16" cy="16" r="2.6" fill="#22d3ee"/><path d="M16 2v7M16 23v7M2 16h7M23 16h7" stroke="#8b7cff" stroke-width="2.5" stroke-linecap="round"/></svg>
+      mcp-scope <span class="ver">v0.10.0</span>
+    </a>
+    <div class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#quickstart">Quickstart</a>
+      <a href="#security">Security</a>
+      <a href="#commands">Commands</a>
+    </div>
+    <a class="btn btn-ghost btn-sm" href="https://github.com/TopiTAP/mcp-scope" style="margin-left:auto">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+      GitHub
+    </a>
+  </div>
+</nav>
+
+<header class="hero wrap">
+  <a class="pill reveal" href="https://glama.ai/mcp/servers/TopiTAP/mcp-scope"><span class="dot"></span>Rated A on Glama <span class="sep">·</span> Listed in the MCP Registry</a>
+  <h1 class="reveal">X-ray vision for <span class="grad">MCP servers.</span></h1>
+  <p class="lead reveal">Every MCP server you connect silently injects its tool definitions into <strong>every prompt turn</strong>. mcp-scope audits any server in one command — how many context tokens it burns, whether its schemas are sound, and whether its descriptions hide <strong>prompt-injection payloads</strong> — before you install it or ship it.</p>
+  <div class="cta-row reveal">
+    <span class="install"><span class="prompt">$</span><span id="install-cmd">npx -y @ha282504/mcp-scope doctor</span>
+      <button class="copy-btn" data-copy="npx -y @ha282504/mcp-scope doctor" aria-label="Copy install command">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <span>Copy</span>
+      </button>
+    </span>
+    <a class="btn btn-primary" href="#quickstart">Get started
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    </a>
+  </div>
+  <p class="hero-note reveal">No install needed · <b>Node 20+</b> · <b>Zero runtime dependencies</b> · MIT licensed</p>
+
+  <div class="term-stage reveal">
+    <div class="term-glow" aria-hidden="true"></div>
+    <div class="term" id="term" role="img" aria-label="Terminal showing an mcp-scope audit: health score 100 out of 100, Grade A, zero findings">
+      <div class="term-bar">
+        <span class="tdot" style="background:#ff5f57"></span><span class="tdot" style="background:#febc2e"></span><span class="tdot" style="background:#28c840"></span>
+        <span class="term-title">mcp-scope — inspect</span>
+        <span class="term-grade">Grade A · 100/100</span>
+      </div>
+      <div class="term-body">
+        <div class="cmd"><span class="p">$</span> npx -y @ha282504/mcp-scope inspect -- node ./dist/server.js</div>
+        <div class="dim">Connecting over stdio… listing tools, resources, prompts</div>
+        <div><span class="vi">Health Score</span> : <span class="ok">100/100 (Grade A)</span></div>
+        <div><span class="vi">Findings</span>     : <span class="ok">0 critical, 0 high, 0 medium, 0 low</span></div>
+        <div><span class="vi">Token cost</span>   : <span class="cy">~1,635 tokens/turn</span> <span class="dim">across 5 tools</span></div>
+        <div class="tokbars" aria-hidden="true">
+          <div class="tokrow"><span class="name">inspect_server</span><span class="bar"><i style="--w:88%"></i></span><span class="val">512 tok</span></div>
+          <div class="tokrow"><span class="name">audit_mcp_config</span><span class="bar"><i style="--w:71%"></i></span><span class="val">414 tok</span></div>
+          <div class="tokrow"><span class="name">scan_manifest</span><span class="bar"><i style="--w:57%"></i></span><span class="val">331 tok</span></div>
+          <div class="tokrow"><span class="name">diff_baseline</span><span class="bar"><i style="--w:39%"></i></span><span class="val">228 tok</span></div>
+          <div class="tokrow"><span class="name">list_rules</span><span class="bar"><i style="--w:26%"></i></span><span class="val">150 tok</span></div>
+        </div>
+        <div><span class="ok">STATUS: PASSED</span> <span class="dim">— gate CI with</span> <span class="am">--max-tokens 2000 --fail-on low</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="stats reveal">
+    <div class="stat"><div class="num"><span class="grad">90/90</span></div><div class="lbl">tests passing</div></div>
+    <div class="stat"><div class="num"><span class="grad">0</span></div><div class="lbl">runtime dependencies</div></div>
+    <div class="stat"><div class="num"><span class="grad">A</span></div><div class="lbl">self-audit grade, 0 findings</div></div>
+    <div class="stat"><div class="num"><span class="grad">20+</span></div><div class="lbl">Node, Windows + Linux</div></div>
+  </div>
+
+  <div class="clients reveal">
+    <p>Audits configs for</p>
+    <div class="client-row"><span>Claude</span><span>Cursor</span><span>VS Code</span><span>Windsurf</span><span>Gemini CLI</span><span>Continue</span></div>
+  </div>
+</header>
+
+<main class="wrap">
+<section id="features">
+  <p class="eyebrow reveal">What it checks</p>
+  <h2 class="reveal">One command. The whole picture.</h2>
+  <p class="sub reveal">Token bloat, broken schemas, poisoned descriptions and config secrets — profiled, linted and scanned in a single offline-friendly pass.</p>
+  <div class="grid">
+    <article class="card reveal">
+      <div class="icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#a594ff" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg></div>
+      <h3>Token profiler</h3>
+      <p>Exactly how many context tokens each server and tool injects into every LLM turn — with estimated monthly API cost, so bloated descriptions stop taxing every prompt.</p>
+    </article>
+    <article class="card reveal">
+      <div class="icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3Z"/><path d="m9.5 12 2 2 3.5-4"/></svg></div>
+      <h3>Tool-poisoning scan</h3>
+      <p>Hidden Unicode, instruction overrides, credential-path references and covert exfiltration directives hiding in tool, resource and prompt metadata.</p>
+    </article>
+    <article class="card reveal">
+      <div class="icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1"/></svg></div>
+      <h3>Schema linter</h3>
+      <p>Broken JSON Schemas, missing parameter descriptions, deep nesting and missing safety hints like <code>readOnlyHint</code> — input and output schemas, bounded traversal.</p>
+    </article>
+    <article class="card reveal">
+      <div class="icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4.5"/><path d="m11.2 11.8 8.3-8.3M17 6l2.5 2.5M14 9l2 2"/></svg></div>
+      <h3>Config audit</h3>
+      <p>Claude, Cursor, VS Code, Windsurf, Gemini CLI and Continue configs scanned for hardcoded secrets, unpinned <code>npx</code>/<code>uvx</code> packages and shell wrappers — with a safer auto-fixer.</p>
+    </article>
+    <article class="card reveal">
+      <div class="icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fb7185" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h13M21 18h-1"/><circle cx="16" cy="6" r="2.2"/><circle cx="10" cy="12" r="2.2"/><circle cx="19" cy="18" r="2.2"/></svg></div>
+      <h3>Baseline drift</h3>
+      <p>Versioned baselines hashing complete tool definitions. Catch rug-pulls — silent description or schema changes — and token growth before they reach your users.</p>
+    </article>
+    <article class="card reveal">
+      <div class="icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#a594ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12M6 15a3 3 0 1 0 3 3h6M18 21V9M18 9a3 3 0 1 0-3-3H9"/><circle cx="6" cy="3" r="0" fill="none"/></svg></div>
+      <h3>CI gating</h3>
+      <p>Terminal tables, JSON, GitHub PR Markdown and SARIF 2.1.0 for Code Scanning — with <code>--max-tokens</code> and <code>--fail-on</code> exit codes your pipeline can enforce.</p>
+    </article>
+  </div>
+</section>
+
+<section id="quickstart">
+  <p class="eyebrow reveal">Quickstart</p>
+  <h2 class="reveal">Auditing in 30 seconds.</h2>
+  <p class="sub reveal">No install, no config file, no account. If you have Node 20+, you already have everything mcp-scope needs — it ships with zero runtime dependencies.</p>
+  <div class="steps">
+    <div class="step reveal">
+      <div class="n">STEP 01</div>
+      <h3>Health-check your setup</h3>
+      <p>Find every local MCP client config and audit them all at once.</p>
+      <div class="codeblock"><span class="p">$</span> npx -y @ha282504/mcp-scope doctor</div>
+    </div>
+    <div class="step reveal">
+      <div class="n">STEP 02</div>
+      <h3>Audit any live server</h3>
+      <p>Stdio or remote — token cost, schema lint and poisoning scan in one pass.</p>
+      <div class="codeblock"><span class="p">$</span> npx -y @ha282504/mcp-scope \
+    inspect -- node ./dist/server.js</div>
+    </div>
+    <div class="step reveal">
+      <div class="n">STEP 03</div>
+      <h3>Gate it in CI</h3>
+      <p>Fail the build when tokens creep or a finding crosses your threshold.</p>
+      <div class="codeblock"><span class="p">$</span> mcp-scope inspect \
+    --max-tokens 2000 --fail-on low \
+    -- node ./dist/server.js
+<span class="ok">STATUS: PASSED</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="security">
+  <div class="split">
+    <div class="reveal">
+      <p class="eyebrow">Hardened, then proven</p>
+      <h2>Security tooling that audits itself.</h2>
+      <p class="sub">A phased remediation hardened the transport, redaction and scanning layers — then the full matrix proved it: Windows and Linux, Node 20 and Node 26, every combination green.</p>
+      <ul class="checks">
+        <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span><b>No credential forwarding</b> — legacy SSE endpoints are origin-validated before anything is sent.</span></li>
+        <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span><b>Bounded everything</b> — frame, body and stderr limits with exact response-ID matching.</span></li>
+        <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span><b>Centralized redaction</b> — secrets are scrubbed from terminal, JSON, SARIF, Markdown and HTML reports.</span></li>
+        <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span><b>90/90 tests, Grade A self-audit</b> — zero findings when mcp-scope inspects its own bundled server.</span></li>
+      </ul>
+    </div>
+    <div class="reveal">
+      <div class="codeblock" style="padding:22px 24px;font-size:.84rem;line-height:1.9"><span class="c"># Snapshot a reviewed manifest</span>
+<span class="p">$</span> mcp-scope baseline tools.json -o baseline.json
+
+<span class="c"># Later, in CI: catch the rug-pull</span>
+<span class="p">$</span> mcp-scope diff --baseline baseline.json \
+    current-tools.json --fail-on medium
+
+<span class="c"># Pin the baseline itself</span>
+<span class="p">$</span> mcp-scope diff --baseline baseline.json \
+    current-tools.json \
+    --baseline-sha256 "$TRUSTED_BASELINE_SHA256"</div>
+      <p style="color:var(--faint);font-size:.88rem;margin-top:16px">Baselines hash complete tool definitions — title, schemas, annotations, metadata — with canonical SHA-256. Full detail in the <a href="https://github.com/TopiTAP/mcp-scope/blob/main/docs/remediation-plan.md" style="color:var(--cyan)">remediation plan</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section id="commands">
+  <p class="eyebrow reveal">Reference</p>
+  <h2 class="reveal">Which command when?</h2>
+  <p class="sub reveal">Eight focused commands, one binary. Also available as a TypeScript library and as an MCP server with 5 tools.</p>
+  <div class="cmds reveal">
+    <table>
+      <tr><td>mcp-scope inspect</td><td>Profile a live local (stdio) or remote server</td></tr>
+      <tr><td>mcp-scope scan</td><td>Audit an exported tools/list manifest offline</td></tr>
+      <tr><td>mcp-scope audit-config</td><td>Check one MCP client config file</td></tr>
+      <tr><td>mcp-scope doctor</td><td>Environment + all local configs health check</td></tr>
+      <tr><td>mcp-scope diff</td><td>Compare two manifests for token, schema and finding changes</td></tr>
+      <tr><td>mcp-scope baseline</td><td>Snapshot tools now, detect rug-pull drift later</td></tr>
+      <tr><td>mcp-scope fix</td><td>Auto-fix config secrets, unpinned packages, http:// endpoints</td></tr>
+      <tr><td>mcp-scope rules</td><td>See every built-in rule ID</td></tr>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="limits reveal">
+    <h3><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 10v4M12 17.2v.3"/></svg>Honest limits</h3>
+    <p>mcp-scope performs heuristic metadata and configuration analysis. Findings are signals, not proof of malicious behavior — and <strong style="color:var(--text)">zero findings is not a safety proof</strong>. It does not inspect server source code or enforce runtime behavior.</p>
+    <p>Live scans execute local commands or contact remote servers only when you explicitly ask, and say so in the report. Token figures are estimates; host and model framing can vary.</p>
+  </div>
+</section>
+
+<div class="final">
+  <p class="eyebrow reveal">Start now</p>
+  <h2 class="reveal">See what your servers are <span style="background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent">really</span> costing you.</h2>
+  <div class="reveal">
+    <span class="install"><span class="prompt">$</span><span>npx -y @ha282504/mcp-scope doctor</span>
+      <button class="copy-btn" data-copy="npx -y @ha282504/mcp-scope doctor" aria-label="Copy install command">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <span>Copy</span>
+      </button>
+    </span>
+  </div>
+  <p class="hero-note reveal">Rated <b>A on Glama</b> · Listed in the <b>official MCP Registry</b> · MIT licensed</p>
+</div>
+</main>
+
+<footer>
+  <div class="foot-in">
+    <a class="logo" href="#" style="font-size:1rem">
+      <svg width="23" height="23" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="9" fill="none" stroke="#8b7cff" stroke-width="2.5"/><circle cx="16" cy="16" r="2.6" fill="#22d3ee"/><path d="M16 2v7M16 23v7M2 16h7M23 16h7" stroke="#8b7cff" stroke-width="2.5" stroke-linecap="round"/></svg>
+      mcp-scope
+    </a>
+    <div class="foot-links">
+      <a href="https://github.com/TopiTAP/mcp-scope">GitHub</a>
+      <a href="https://www.npmjs.com/package/@ha282504/mcp-scope">npm</a>
+      <a href="https://glama.ai/mcp/servers/TopiTAP/mcp-scope">Glama</a>
+      <a href="https://registry.modelcontextprotocol.io">MCP Registry</a>
+      <a href="https://github.com/TopiTAP/mcp-scope/blob/main/docs/worked-example.md">Worked example</a>
+    </div>
+    <p class="foot-note">MIT licensed · io.github.TopiTAP/mcp-scope · Zero runtime dependencies, Node 20+.</p>
+  </div>
+</footer>
+
+<script>
+document.body.classList.remove('no-js');document.body.classList.add('js');
+(function(){
+  var reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var io=('IntersectionObserver' in window&&!reduced)?new IntersectionObserver(function(es){
+    es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target);}});
+  },{threshold:.12,rootMargin:'0px 0px -6% 0px'}):null;
+  document.querySelectorAll('.reveal,#term').forEach(function(el){
+    if(io){io.observe(el);}else{el.classList.add('in');}
+  });
+  document.querySelectorAll('[data-copy]').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      var label=btn.querySelector('span');
+      function done(){label.textContent='Copied';setTimeout(function(){label.textContent='Copy';},1600);}
+      if(navigator.clipboard&&navigator.clipboard.writeText){
+        navigator.clipboard.writeText(btn.getAttribute('data-copy')).then(done).catch(done);
+      }else{
+        var ta=document.createElement('textarea');ta.value=btn.getAttribute('data-copy');
+        document.body.appendChild(ta);ta.select();try{document.execCommand('copy');}catch(e){}
+        document.body.removeChild(ta);done();
+      }
+    });
+  });
+})();
+</script>
+</body>
+</html>

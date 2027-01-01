@@ -81,6 +81,7 @@ export interface McpServerInfo {
   name: string;
   version?: string;
   protocolVersion?: string;
+  [key: string]: unknown;
 }
 
 export type McpTransport = 'stdio' | 'streamable-http' | 'sse' | 'manifest' | 'config';
@@ -90,9 +91,11 @@ export interface McpInspectionSnapshot {
   transport: McpTransport;
   serverInfo?: McpServerInfo;
   capabilities?: Record<string, unknown>;
+  instructions?: string;
   tools: McpTool[];
   resources: McpResource[];
   prompts: McpPrompt[];
+  incompleteReasons?: string[];
   stderr?: string;
   durationMs: number;
 }
@@ -115,6 +118,8 @@ export interface TokenProfile {
   maxTokensBudget?: number;
   budgetExceeded: boolean;
   tools: ToolTokenBreakdown[];
+  calibrationFactor: number;
+  estimateNote: string;
 }
 
 export interface SeverityCounts {
@@ -138,6 +143,13 @@ export interface AuditReport {
     tools: number;
     resources: number;
     prompts: number;
+  };
+  coverage?: {
+    assessed: string[];
+    notAssessed: string[];
+    contentFetched: false;
+    findingClassification: 'heuristic';
+    incompleteReasons?: string[];
   };
   tokens: TokenProfile;
   findings: Finding[];
@@ -196,6 +208,9 @@ export interface AuditOptions {
   maxToolsCount?: number;
   ruleset?: McpScopeRulesetConfig;
   rulesetPath?: string;
+  maxPages?: number;
+  maxItems?: number;
+  tokenCalibrationFactor?: number;
 }
 
 export interface McpConfigServerEntry {
@@ -217,6 +232,7 @@ export interface ConfigServerAuditSummary {
   disabled: boolean;
   liveReport?: AuditReport;
   liveError?: string;
+  liveSkipped?: string;
 }
 
 export interface ConfigAuditReport {

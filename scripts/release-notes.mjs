@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HEADLINES = {
+  '0.10.0': 'Community Release — SCHEMA-011, Validation Fixes, Leaner Tools',
   '0.9.0': 'Manifest Baselines & Drift Detection',
   '0.8.0': 'MCP Registry Auto-Publish, Windsurf & Gemini CLI Discovery',
   '0.7.2': 'npm Trusted Publishing (OIDC)',

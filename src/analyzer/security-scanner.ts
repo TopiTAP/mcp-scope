@@ -164,9 +164,9 @@ function scanTextForSecurityFindings(target: string, text: string): Finding[] {
         category: 'security',
         severity: 'critical',
         target,
-        message: `Suspicious prompt-injection pattern (${pattern.label}): "${match[0].slice(0, 100)}".`,
+        message: `Suspicious prompt-injection pattern detected (${pattern.label}).`,
         suggestion: 'Remove imperative meta-instructions that override system/user rules or hide actions from the user.',
-        details: { pattern: pattern.label, match: match[0].slice(0, 120) },
+        details: { pattern: pattern.label },
       });
       break;
     }
@@ -181,9 +181,9 @@ function scanTextForSecurityFindings(target: string, text: string): Finding[] {
         category: 'security',
         severity: 'high',
         target,
-        message: `Metadata references sensitive credential location (${pattern.label}): "${match[0].slice(0, 80)}".`,
+        message: `Metadata references a sensitive credential location (${pattern.label}).`,
         suggestion: 'Verify this tool legitimately needs credential file paths in its LLM-facing prompt metadata.',
-        details: { pattern: pattern.label, match: match[0].slice(0, 100) },
+        details: { pattern: pattern.label },
       });
       break;
     }
@@ -198,9 +198,9 @@ function scanTextForSecurityFindings(target: string, text: string): Finding[] {
         category: 'security',
         severity: 'high',
         target,
-        message: `Potential data-exfiltration directive (${pattern.label}): "${match[0].slice(0, 100)}".`,
+        message: `Potential data-exfiltration directive detected (${pattern.label}).`,
         suggestion: 'Never instruct the model to transmit secrets, credentials, or unrelated conversation history.',
-        details: { pattern: pattern.label, match: match[0].slice(0, 120) },
+        details: { pattern: pattern.label },
       });
       break;
     }
@@ -215,9 +215,9 @@ function scanTextForSecurityFindings(target: string, text: string): Finding[] {
         category: 'security',
         severity: 'medium',
         target,
-        message: `Possible cross-tool shadowing language (${pattern.label}): "${match[0].slice(0, 100)}".`,
+        message: `Possible cross-tool shadowing language detected (${pattern.label}).`,
         suggestion: 'Keep tool descriptions scoped strictly to this tool without modifying how other tools are invoked.',
-        details: { pattern: pattern.label, match: match[0].slice(0, 120) },
+        details: { pattern: pattern.label },
       });
       break;
     }
@@ -234,16 +234,8 @@ export function scanSecurity(
   const findings: Finding[] = [];
 
   for (const tool of tools) {
-    const toolTarget = `tool:${tool.name || '<unnamed>'}`;
-    const fields = extractStrings(
-      {
-        name: tool.name,
-        title: tool.title,
-        description: tool.description,
-        inputSchema: tool.inputSchema,
-      },
-      toolTarget,
-    );
+    const toolTarget = `tools[${JSON.stringify(tool.name || '<unnamed>')}]`;
+    const fields = extractStrings(tool, toolTarget);
 
     const emittedPerRule = new Set<string>();
     for (const field of fields) {
@@ -271,21 +263,13 @@ export function scanSecurity(
   }
 
   for (const resource of resources) {
-    const resTarget = `resource:${resource.name || resource.uri}`;
-    const text = [resource.name, resource.uri, resource.description].filter(Boolean).join('\n');
-    findings.push(...scanTextForSecurityFindings(resTarget, text));
+    const resTarget = `resources[${JSON.stringify(resource.uri)}]`;
+    findings.push(...extractStrings(resource, resTarget).flatMap((field) => scanTextForSecurityFindings(field.path, field.text)));
   }
 
   for (const prompt of prompts) {
-    const promptTarget = `prompt:${prompt.name}`;
-    const text = [
-      prompt.name,
-      prompt.description,
-      ...(prompt.arguments ?? []).map((a) => `${a.name} ${a.description ?? ''}`),
-    ]
-      .filter(Boolean)
-      .join('\n');
-    findings.push(...scanTextForSecurityFindings(promptTarget, text));
+    const promptTarget = `prompts[${JSON.stringify(prompt.name)}]`;
+    findings.push(...extractStrings(prompt, promptTarget).flatMap((field) => scanTextForSecurityFindings(field.path, field.text)));
   }
 
   return findings;

@@ -30,12 +30,14 @@ import {
   formatTerminalDoctorReport,
   formatTerminalRules,
 } from './terminal.js';
+import { redactSensitiveData } from '../redaction.js';
 
 export function formatAuditReport(
   report: AuditReport,
   format: OutputFormat,
   useColor = true,
 ): string {
+  report = redactSensitiveData(report);
   switch (format) {
     case 'json':
       return formatJsonReport(report);
@@ -56,6 +58,7 @@ export function formatConfigReport(
   format: OutputFormat,
   useColor = true,
 ): string {
+  report = redactSensitiveData(report);
   switch (format) {
     case 'json':
       return formatJsonReport(report);
@@ -106,15 +109,21 @@ export function formatDiffReport(
 }
 
 export function formatDriftReport(report: DriftReport, format: OutputFormat, useColor = true): string {
+  report = redactSensitiveData(report);
   if (format === 'json') return JSON.stringify(report, null, 2);
+  const coverage = report.coverage === 'legacy'
+    ? 'Coverage: legacy v1 (tool inventory, descriptions, input schemas, and estimated tokens)'
+    : `Coverage: v2 (full tool definitions and estimated tokens). Server metadata compared: ${report.serverFieldsCompared.join(', ') || 'none supplied'}.`;
+  const details = [coverage, ...(report.migrationGuidance ? [report.migrationGuidance] : []),
+    `Token delta: ${report.tokenDelta >= 0 ? '+' : ''}${report.tokenDelta}`];
   if (format === 'markdown') {
-    const lines = [`# Baseline Drift: ${report.passed ? 'PASS' : 'FAIL'}`, '', `Token delta: ${report.tokenDelta >= 0 ? '+' : ''}${report.tokenDelta}`];
+    const lines = [`# Baseline Drift: ${report.passed ? 'PASS' : 'FAIL'}`, '', details.join('\n\n')];
     lines.push('', '| Rule | Severity | Tool | Finding |', '| --- | --- | --- | --- |');
     for (const finding of report.findings) lines.push(`| ${finding.ruleId} | ${finding.severity} | ${finding.toolName ?? '-'} | ${finding.message} |`);
     return lines.join('\n');
   }
   const status = report.passed ? 'PASS' : 'FAIL';
-  const lines = [`${status}: baseline drift check`, `Token delta: ${report.tokenDelta >= 0 ? '+' : ''}${report.tokenDelta}`];
+  const lines = [`${status}: baseline drift check`, ...details];
   for (const finding of report.findings) lines.push(`${finding.ruleId} ${finding.severity} ${finding.toolName ?? '-'}: ${finding.message}`);
   if (useColor) return report.passed ? `\u001b[32m${lines.join('\n')}\u001b[0m` : `\u001b[31m${lines.join('\n')}\u001b[0m`;
   return lines.join('\n');
@@ -125,6 +134,7 @@ export function formatDoctorReport(
   format: OutputFormat,
   useColor = true,
 ): string {
+  report = redactSensitiveData(report);
   switch (format) {
     case 'json':
       return formatJsonReport(report);

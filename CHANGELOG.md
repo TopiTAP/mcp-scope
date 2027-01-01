@@ -7,14 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Added a dependency-free `npm run test:coverage` command using Node's built-in coverage reporting. The current baseline is recorded in the remediation plan; no coverage gate is set yet.
+- Schema linting now inspects input and output schemas with bounded traversal and reports JSON Schema 2020-12 constructs it does not validate. Token counts are labeled heuristic estimates over canonical serialized definitions, with optional user calibration. Advertised-list page and item caps are configurable and incomplete inventories are marked in reports.
+
+- Bundled MCP tool inputs now have explicit shape and size limits with runtime validation. Stdio probes close stdin and allow graceful exit before bounded termination escalation; doctor checks npm/npx without constructing shell commands, and numeric CLI flags enforce safe ranges.
+- Config auditing now reports malformed server maps, entries, arguments, environment/header values, and URLs explicitly. The fixer validates input and output, proposes remote HTTP-to-HTTPS changes unless `--upgrade-http` is supplied, and uses same-directory atomic replacement while preserving file mode.
+- `baseline` now writes v2 files with deterministic hashes for full tool definitions and supplied server identity, instructions, and capabilities. `diff --baseline` still reads v1 with its original coverage and reports migration guidance. Older readers need upgrading to read v2 files, and CI may flag changes in newly covered fields.
+
+### Added
+- Discover Cline's default MCP settings and label the config in `doctor`.
+- `--upgrade-http` explicitly applies proposed TLS URL changes; the report states HTTPS availability is unverified. Package version selection is documented as version pinning without provenance or integrity verification.
+- Security scanning now traverses complete tool, resource, and prompt metadata and reports JSON paths with rule labels rather than embedding matched text. Reports describe metadata-only heuristic coverage and its limits; common credentials are redacted from reports, live-probe errors, CLI errors, and MCP error responses.
+- `diff --baseline --baseline-sha256` optionally verifies the exact baseline file against a separately trusted SHA-256 digest.
+- `doctor` and `audit-config` discover Continue's JSON MCP configs in the workspace's `.continue/mcpServers/` folder and label them `Continue (.continue/mcpServers/<file>)`. Continue's YAML block files there are not read.
+- `CFG-001` reports hardcoded secrets in server arguments by index without printing their values.
+- `CFG-002` checks `uvx` and `bunx` package versions and reports manual pinning instructions in `fix`.
+
+## [0.10.0] - 2026-12-26
+
 ### Added
 - `SCHEMA-011` flags empty enums, duplicate choices, and defaults outside the enum on top-level tool parameters.
 - GitHub Releases now get rich notes generated from the CHANGELOG section for the tag (`scripts/release-notes.mjs`); v0.7.1–v0.9.0 notes backfilled.
-- Discover Cline's default MCP settings and label the config in `doctor`.
+
+### Changed
+- Trimmed built-in MCP tool descriptions (with a usage example each) from ~1,125 to ~818 context tokens per turn.
+- MCP server now negotiates protocol version: echoes supported client versions (2024-11-05, 2025-03-26, 2025-06-18), otherwise offers 2025-03-26.
 
 ### Fixed
 - Reject malformed manifest collections and entries instead of scanning them as an empty server.
 - Reject unsupported CLI output formats with exit code 2 before reading input or probing servers. The help text lists the formats available to each command.
+
+### Thanks
+- @AAD0098 — `SCHEMA-011` enum rule and CLI output-format validation.
+- @oijiqsoji — malformed manifest collections/entries are now rejected instead of scanned as empty.
+- @chenxiaokeng666-prog — worked-example documentation.
+- @wilsonccccc — TensorBlock MCP Index badge.
 
 ## [0.9.0] - 2026-12-20
 

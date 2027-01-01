@@ -22,10 +22,16 @@ export function formatMarkdownAuditReport(report: AuditReport): string {
   lines.push(`| **Transport** | \`${report.transport}\` |`);
   lines.push(`| **Health Score** | **${report.score}/100** (Grade **${report.grade}**) |`);
   lines.push(`| **Capabilities** | ${report.counts.tools} tools, ${report.counts.resources} resources, ${report.counts.prompts} prompts |`);
+  lines.push(`| **Analysis coverage** | Metadata/configuration heuristics; content fetched: no |`);
   lines.push(`| **Context Footprint** | ~${report.tokens.totalTokens.toLocaleString()} tokens/turn (~$${monthlyCost.toFixed(2)}/mo @ 100 turns/day) |`);
   lines.push(
     `| **Findings** | ${report.severityCounts.critical} critical, ${report.severityCounts.high} high, ${report.severityCounts.medium} medium, ${report.severityCounts.low} low |`,
   );
+  lines.push('');
+  lines.push(`Assessed: ${(report.coverage?.assessed ?? ['tool, resource, and prompt metadata']).join('; ')}. Not assessed: ${(report.coverage?.notAssessed ?? ['runtime behavior and retrieved content']).join('; ')}.`);
+  lines.push(`Token estimates: ${report.tokens.estimateNote} (factor ${report.tokens.calibrationFactor}).`);
+  if (report.coverage?.incompleteReasons?.length) lines.push(`**Inventory incomplete:** ${report.coverage.incompleteReasons.join('; ')}`);
+  lines.push('No findings do not establish safety, and findings do not establish malicious behavior.');
   lines.push('');
 
   if (report.tokens.tools.length > 0) {
@@ -70,6 +76,23 @@ export function formatMarkdownConfigReport(report: ConfigAuditReport): string {
     lines.push(`- **Combined Live Token Footprint:** ~${report.totalLiveTokens.toLocaleString()} tokens/turn`);
   }
   lines.push('');
+  if (report.servers.length > 0) {
+    lines.push('| Server | Transport | Live status |');
+    lines.push('| --- | --- | --- |');
+    for (const server of report.servers) {
+      const status = server.disabled
+        ? 'disabled'
+        : server.liveError
+          ? `error: ${server.liveError}`
+          : server.liveSkipped
+            ? `skipped: ${server.liveSkipped}`
+            : server.liveReport
+              ? `probed (${server.liveReport.counts.tools} tools)`
+              : 'static only';
+      lines.push(`| ${escapeMd(server.name)} | ${server.transport} | ${escapeMd(status)} |`);
+    }
+    lines.push('');
+  }
 
   if (report.findings.length === 0) {
     lines.push('No issues detected.');

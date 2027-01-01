@@ -19,7 +19,21 @@ import type {
 } from './types.js';
 
 export * from './types.js';
-export { createBaseline, loadBaseline, checkDrift, type Baseline, type BaselineSnapshot, type DriftOptions, type DriftReport, type DriftFinding } from './baseline.js';
+export { redactSensitiveText, redactSensitiveData } from './redaction.js';
+export {
+  createBaseline,
+  loadBaseline,
+  checkDrift,
+  type Baseline,
+  type BaselineV1,
+  type BaselineV2,
+  type BaselineServerField,
+  type BaselineSnapshot,
+  type LoadBaselineOptions,
+  type DriftOptions,
+  type DriftReport,
+  type DriftFinding,
+} from './baseline.js';
 export {
   estimateTokens,
   estimateJsonTokens,
@@ -109,7 +123,7 @@ export async function inspectAndAuditStdio(
   stdioOptions: StdioInspectOptions,
   auditOptions: AuditOptions = {},
 ): Promise<AuditReport> {
-  const snapshot = await inspectStdioServer(stdioOptions);
+  const snapshot = await inspectStdioServer({ ...stdioOptions, maxPages: auditOptions.maxPages ?? stdioOptions.maxPages, maxItems: auditOptions.maxItems ?? stdioOptions.maxItems });
   return analyzeSnapshot(snapshot, auditOptions);
 }
 
@@ -117,7 +131,7 @@ export async function inspectAndAuditHttp(
   httpOptions: HttpInspectOptions,
   auditOptions: AuditOptions = {},
 ): Promise<AuditReport> {
-  const snapshot = await inspectHttpServer(httpOptions);
+  const snapshot = await inspectHttpServer({ ...httpOptions, maxPages: auditOptions.maxPages ?? httpOptions.maxPages, maxItems: auditOptions.maxItems ?? httpOptions.maxItems });
   return analyzeSnapshot(snapshot, auditOptions);
 }
 

@@ -58,12 +58,17 @@ export function profileTokens(
   const findings: Finding[] = [];
   const maxToolTokens = options.maxToolTokens ?? DEFAULT_MAX_TOOL_TOKENS;
   const maxToolsCount = options.maxToolsCount ?? DEFAULT_MAX_TOOLS_COUNT;
+  const calibrationFactor = options.tokenCalibrationFactor ?? 1;
+  if (!Number.isFinite(calibrationFactor) || calibrationFactor <= 0 || calibrationFactor > 100) throw new Error('tokenCalibrationFactor must be greater than 0 and at most 100');
 
   const rawBreakdowns: Array<Omit<ToolTokenBreakdown, 'sharePercent'>> = [];
   let toolsTokens = 0;
 
   for (const tool of tools) {
-    const { totalTokens, descriptionTokens, schemaTokens } = estimateToolTokens(tool);
+    const estimate = estimateToolTokens(tool);
+    const totalTokens = Math.max(1, Math.round(estimate.totalTokens * calibrationFactor));
+    const descriptionTokens = Math.round(estimate.descriptionTokens * calibrationFactor);
+    const schemaTokens = Math.round(estimate.schemaTokens * calibrationFactor);
     toolsTokens += totalTokens;
 
     const paramCount =
@@ -108,12 +113,12 @@ export function profileTokens(
 
   let resourcesTokens = 0;
   for (const resource of resources) {
-    resourcesTokens += estimateResourceTokens(resource);
+    resourcesTokens += Math.round(estimateResourceTokens(resource) * calibrationFactor);
   }
 
   let promptsTokens = 0;
   for (const prompt of prompts) {
-    promptsTokens += estimatePromptTokens(prompt);
+    promptsTokens += Math.round(estimatePromptTokens(prompt) * calibrationFactor);
   }
 
   const totalTokens = toolsTokens + resourcesTokens + promptsTokens;
@@ -160,6 +165,8 @@ export function profileTokens(
     maxTokensBudget: options.maxTokens,
     budgetExceeded,
     tools: toolBreakdowns,
+    calibrationFactor,
+    estimateNote: 'Heuristic estimate from canonical serialized tool definitions; tokenizer family and host/model framing vary. Calibration factor is user-supplied.',
   };
 
   return { profile, findings };

@@ -1,7 +1,7 @@
 {
   "name": "@ha282504/mcp-scope",
   "mcpName": "io.github.TopiTAP/mcp-scope",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Zero-dependency MCP server auditor, context token profiler, schema linter, and tool-poisoning security scanner.",
   "keywords": [
     "mcp",
@@ -55,6 +55,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && npm run test:ts",
     "test:ts": "tsc -p tsconfig.test.json && node scripts/run-tests.mjs",
+    "test:coverage": "npm run build && tsc -p tsconfig.test.json && node scripts/run-tests.mjs --coverage",
     "prepublishOnly": "npm run build && npm run test:ts"
   },
   "dependencies": {},

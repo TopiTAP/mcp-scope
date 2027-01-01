@@ -2,6 +2,11 @@ import type { Finding, JsonSchemaProperty, McpTool, RuleDefinition } from '../ty
 
 export const SCHEMA_RULES: RuleDefinition[] = [
   {
+    id: 'SCHEMA-012', category: 'schema', severity: 'info',
+    title: 'Schema construct not fully validated',
+    description: 'The dependency-free structural linter does not resolve references or evaluate conditional schemas.',
+  },
+  {
     id: 'SCHEMA-001',
     category: 'schema',
     severity: 'high',
@@ -84,28 +89,44 @@ const VALID_TOOL_NAME = /^[a-zA-Z0-9_.-]{1,64}$/;
 const MUTATING_NAME_HINT = /(?:^|[_.-])(delete|remove|drop|destroy|kill|exec|run|write|create|update|patch|put|post|send|deploy|reset|truncate|revoke|publish)(?:$|[_.-])/i;
 const READONLY_NAME_HINT = /(?:^|[_.-])(get|list|read|search|find|fetch|describe|inspect|show|check|status|count|query)(?:$|[_.-])/i;
 
-function computeSchemaDepth(schema: JsonSchemaProperty | undefined, depth = 0): number {
-  if (!schema || typeof schema !== 'object') return depth;
-  let maxDepth = depth;
+const MAX_SCHEMA_NODES = 20_000;
+const MAX_SCHEMA_DEPTH = 256;
+const CONDITIONAL_KEYS = ['if', 'then', 'else', 'dependentSchemas'] as const;
+const SCHEMA_CHILD_KEYS = ['properties', 'patternProperties', '$defs', 'definitions'] as const;
 
-  if (schema.properties && typeof schema.properties === 'object') {
-    for (const prop of Object.values(schema.properties)) {
-      maxDepth = Math.max(maxDepth, computeSchemaDepth(prop, depth + 1));
-    }
-  }
-  if (schema.items && typeof schema.items === 'object') {
-    maxDepth = Math.max(maxDepth, computeSchemaDepth(schema.items, depth + 1));
-  }
-  for (const key of ['anyOf', 'oneOf', 'allOf'] as const) {
-    const arr = schema[key];
-    if (Array.isArray(arr)) {
-      for (const item of arr) {
-        maxDepth = Math.max(maxDepth, computeSchemaDepth(item, depth + 1));
+function inspectSchema(schema: JsonSchemaProperty): { maxDepth: number; nodes: number; unsupported: string[]; truncated: boolean } {
+  const stack: Array<{ schema: unknown; depth: number; path: string }> = [{ schema, depth: 0, path: '$' }];
+  const seen = new WeakSet<object>();
+  const unsupported = new Set<string>();
+  let maxDepth = 0;
+  let nodes = 0;
+  while (stack.length) {
+    const item = stack.pop()!;
+    if (!item.schema || typeof item.schema !== 'object' || Array.isArray(item.schema)) continue;
+    if (seen.has(item.schema)) { unsupported.add('cyclic in-memory schema object'); continue; }
+    seen.add(item.schema);
+    nodes++;
+    maxDepth = Math.max(maxDepth, item.depth);
+    if (nodes > MAX_SCHEMA_NODES || item.depth > MAX_SCHEMA_DEPTH) return { maxDepth, nodes, unsupported: [...unsupported], truncated: true };
+    const record = item.schema as Record<string, unknown>;
+    for (const key of CONDITIONAL_KEYS) if (Object.hasOwn(record, key)) unsupported.add(key);
+    if (Object.hasOwn(record, '$ref') || Object.hasOwn(record, '$dynamicRef') || Object.hasOwn(record, '$recursiveRef')) unsupported.add('references');
+    for (const key of SCHEMA_CHILD_KEYS) {
+      const value = record[key];
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        for (const [name, child] of Object.entries(value)) stack.push({ schema: child, depth: item.depth + 1, path: `${item.path}.${key}.${name}` });
       }
     }
+    for (const key of ['items', 'additionalProperties', 'unevaluatedProperties', 'contains', 'not', 'propertyNames'] as const) {
+      const child = record[key];
+      if (child && typeof child === 'object') stack.push({ schema: child, depth: item.depth + 1, path: `${item.path}.${key}` });
+    }
+    for (const key of ['anyOf', 'oneOf', 'allOf', 'prefixItems'] as const) {
+      const children = record[key];
+      if (Array.isArray(children)) for (const child of children) stack.push({ schema: child, depth: item.depth + 1, path: `${item.path}.${key}` });
+    }
   }
-
-  return maxDepth;
+  return { maxDepth, nodes, unsupported: [...unsupported], truncated: false };
 }
 
 function hasTypeConstraint(prop: JsonSchemaProperty): boolean {
@@ -271,7 +292,8 @@ export function lintToolSchemas(tools: McpTool[]): Finding[] {
       }
 
       // SCHEMA-007: Deep nesting
-      const maxDepth = computeSchemaDepth(schema, 0);
+      const inspected = inspectSchema(schema);
+      const maxDepth = inspected.maxDepth;
       if (maxDepth > 4) {
         findings.push({
           ruleId: 'SCHEMA-007',
@@ -283,6 +305,14 @@ export function lintToolSchemas(tools: McpTool[]): Finding[] {
           details: { depth: maxDepth },
         });
       }
+      if (inspected.unsupported.length || inspected.truncated) findings.push({
+        ruleId: 'SCHEMA-012', category: 'schema', severity: 'info', target,
+        message: inspected.truncated
+          ? `Schema inspection stopped at the resource bound (${MAX_SCHEMA_NODES} nodes / ${MAX_SCHEMA_DEPTH} levels); remaining constructs were not validated.`
+          : `Schema constructs not validated: ${inspected.unsupported.join(', ')}.`,
+        suggestion: 'Review these constructs with a full JSON Schema validator for the schema dialect required by the server.',
+        details: { constructs: inspected.unsupported, nodes: Math.min(inspected.nodes, MAX_SCHEMA_NODES), truncated: inspected.truncated },
+      });
     }
 
     // SCHEMA-008 & SCHEMA-009: MCP safety annotations
@@ -311,6 +341,18 @@ export function lintToolSchemas(tools: McpTool[]): Finding[] {
             : 'Add annotations: { readOnlyHint: true } so MCP clients can auto-approve safe reads.',
         });
       }
+    }
+
+    if (tool.outputSchema && typeof tool.outputSchema === 'object') {
+      const output = inspectSchema(tool.outputSchema);
+      if (output.unsupported.length || output.truncated) findings.push({
+        ruleId: 'SCHEMA-012', category: 'schema', severity: 'info', target: `${target}.outputSchema`,
+        message: output.truncated
+          ? `Output schema inspection stopped at the resource bound (${MAX_SCHEMA_NODES} nodes / ${MAX_SCHEMA_DEPTH} levels); remaining constructs were not validated.`
+          : `Output schema constructs not validated: ${output.unsupported.join(', ')}.`,
+        suggestion: 'Review these constructs with a full JSON Schema validator for the schema dialect required by the server.',
+        details: { constructs: output.unsupported, nodes: Math.min(output.nodes, MAX_SCHEMA_NODES), truncated: output.truncated },
+      });
     }
   }
 
