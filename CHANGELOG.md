@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `baseline` now writes v2 files with deterministic hashes for full tool definitions and supplied server identity, instructions, and capabilities. `diff --baseline` still reads v1 with its original coverage and reports migration guidance. Older readers need upgrading to read v2 files, and CI may flag changes in newly covered fields.
 
 ### Added
+- Discover Cline's default MCP settings and label the config in `doctor`.
 - `--upgrade-http` explicitly applies proposed TLS URL changes; the report states HTTPS availability is unverified. Package version selection is documented as version pinning without provenance or integrity verification.
 - Security scanning now traverses complete tool, resource, and prompt metadata and reports JSON paths with rule labels rather than embedding matched text. Reports describe metadata-only heuristic coverage and its limits; common credentials are redacted from reports, live-probe errors, CLI errors, and MCP error responses.
 - `diff --baseline --baseline-sha256` optionally verifies the exact baseline file against a separately trusted SHA-256 digest.

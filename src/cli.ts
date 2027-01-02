@@ -87,7 +87,7 @@ COMMANDS:
   scan           Audit an offline MCP tools/list JSON manifest (no live server required)
   diff           Compare two MCP manifests for token delta, breaking schema changes & new findings
   baseline       Create a v2 baseline from a manifest (full tool definitions and supplied server metadata)
-  audit-config   Audit claude_desktop_config.json, .mcp.json, Cursor, VS Code, Windsurf or Gemini CLI MCP configs
+  audit-config   Audit claude_desktop_config.json, .mcp.json, Cursor, VS Code, Windsurf, Gemini CLI, Continue or Cline MCP configs
   doctor         One-command local environment & MCP health check across all discovered configs
   fix            Remediate config secrets, propose TLS URL changes, and optionally select package versions
   init           Create a starter mcp-scope.config.json ruleset in the current directory
